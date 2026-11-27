@@ -1,0 +1,6 @@
+/target
+**/*.rs.bk
+src-tauri/gen/schemas
+*.db
+*.db-journal
+.DS_Store

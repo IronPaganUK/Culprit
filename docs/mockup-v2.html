@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Culprit</title>
+<style>
+/* Follows the OS: light by default, dark when the system is dark */
+:root{
+  color-scheme:light dark;
+  --desk:#c9ccd1;
+  --win:#ffffff; --bar:#f1f1f2; --bar-edge:#d4d4d8; --rule:#e4e4e7; --row:#f7f7f8;
+  --ink:#1c1c1e; --ink2:#5f6168; --ink3:#8e9097;
+  --ctl:#ffffff; --ctl-edge:#c7c7cc; --ctl-on:#ffffff; --seg:#e3e3e6;
+  --accent:#0a66d8;
+  --ok:#2f8f46; --warn:#b97c00; --bad:#cf3a2b; --gap:#c4c5ca;
+  --down:#0a66d8; --up:#a1a3aa; --wash-bad:rgba(207,58,43,.09);
+}
+@media (prefers-color-scheme:dark){:root{
+  --desk:#3a3c40;
+  --win:#1f1f21; --bar:#2a2a2d; --bar-edge:#3a3a3e; --rule:#333336; --row:#252527;
+  --ink:#ececee; --ink2:#a5a7ad; --ink3:#77797f;
+  --ctl:#3a3a3d; --ctl-edge:#4a4a4e; --ctl-on:#5a5a5e; --seg:#2f2f32;
+  --accent:#3b8cf0;
+  --ok:#3fb85c; --warn:#e0a020; --bad:#ef5b4c; --gap:#4a4b50;
+  --down:#4a95f2; --up:#7d8088; --wash-bad:rgba(239,91,76,.13);
+}}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--desk);font:13px/1.45 -apple-system,"Segoe UI Variable","Segoe UI",Inter,Cantarell,sans-serif;color:var(--ink);padding:32px;-webkit-font-smoothing:antialiased}
+.win{width:1280px;background:var(--win);border-radius:11px;overflow:hidden;box-shadow:0 0 0 .5px rgba(0,0,0,.35),0 22px 60px rgba(0,0,0,.28)}
+/* toolbar */
+.tb{height:52px;background:var(--bar);border-bottom:1px solid var(--bar-edge);display:flex;align-items:center;padding:0 14px;gap:14px}
+.lights{display:flex;gap:8px;margin-right:8px}.lights i{width:12px;height:12px;border-radius:50%;display:block}
+.title{font-weight:600;font-size:13px;display:flex;align-items:center;gap:7px}
+.seg{display:flex;background:var(--seg);border-radius:7px;padding:2px;margin-left:18px}
+.seg span{padding:3px 13px;border-radius:5px;color:var(--ink2);font-size:12.5px}
+.seg span.on{background:var(--ctl-on);color:var(--ink);box-shadow:0 0 0 .5px rgba(0,0,0,.12),0 1px 2px rgba(0,0,0,.08)}
+.sp{flex:1}
+.pop{border:1px solid var(--ctl-edge);background:var(--ctl);border-radius:6px;padding:3px 9px;font-size:12.5px;display:flex;gap:6px;align-items:center}
+.btn{background:var(--accent);color:#fff;border-radius:6px;padding:4px 11px;font-size:12.5px;font-weight:500}
+/* content */
+.c{padding:24px 28px 8px}
+.lede{font-size:22px;font-weight:600;letter-spacing:-.01em;max-width:30em}
+.lede2{font-size:14px;color:var(--ink2);margin-top:4px}
+/* signal path: the one memorable element */
+.path{margin:22px 0 6px;position:relative;height:96px}
+.path svg{position:absolute;inset:0;overflow:visible}
+.node text{font-size:12px}
+/* lanes */
+.lanes{margin-top:8px;border-top:1px solid var(--rule);padding-top:14px}
+.ln{display:grid;grid-template-columns:110px 1fr 150px;align-items:center;height:22px;gap:14px}
+.ln .k{color:var(--ink2)}
+.ln .r{color:var(--ink3);text-align:right;font-variant-numeric:tabular-nums}
+.strip{position:relative;height:8px;background:var(--ok);border-radius:1px}
+.strip b{position:absolute;top:-3px;height:14px;border-radius:1px}
+.ticks{display:grid;grid-template-columns:110px 1fr 150px;gap:14px;margin-top:2px}
+.ticks div:nth-child(2){display:flex;justify-content:space-between;color:var(--ink3);font-size:11px;font-variant-numeric:tabular-nums}
+.key{display:flex;gap:18px;color:var(--ink3);font-size:11.5px;margin:8px 0 0 124px}
+.key span{display:flex;gap:6px;align-items:center}.key i{width:9px;height:9px;border-radius:2px;display:block}
+/* lower */
+.lower{display:grid;grid-template-columns:1fr 340px;gap:32px;margin-top:22px;border-top:1px solid var(--rule);padding-top:16px}
+h2{font-size:13px;font-weight:600;margin-bottom:2px}
+.cap{color:var(--ink3);font-size:12px;margin-bottom:8px}
+table{width:100%;border-collapse:collapse;margin-top:18px}
+th{font-weight:500;color:var(--ink3);text-align:left;font-size:11.5px;padding:5px 8px;border-bottom:1px solid var(--rule)}
+td{padding:6px 8px;font-variant-numeric:tabular-nums}
+tr:nth-child(even) td{background:var(--row)}
+.f{display:inline-flex;align-items:center;gap:6px}.f i{width:8px;height:8px;border-radius:50%;display:block}
+/* status bar */
+.sb{height:28px;border-top:1px solid var(--rule);display:flex;align-items:center;padding:0 16px;gap:16px;color:var(--ink3);font-size:11.5px;margin-top:14px}
+.sb .live{display:flex;align-items:center;gap:6px;color:var(--ink2)}.sb .live i{width:7px;height:7px;border-radius:50%;background:var(--ok);display:block}
+.sb .div{width:1px;height:12px;background:var(--rule)}
+svg text{font-family:inherit}
+</style></head>
+<body>
+<div class="win">
+ <div class="tb">
+  <div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+  <div class="title"><svg width="15" height="15" viewBox="0 0 16 16"><path d="M1 8h4l2-4 2 8 2-4h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>Culprit</div>
+  <div class="seg"><span class="on">Overview</span><span>Timeline</span><span>Speed</span><span>Usage</span></div>
+  <div class="sp"></div>
+  <div class="pop">Last 24 hours <svg width="8" height="8" viewBox="0 0 8 8"><path d="M1 2.5l3 3 3-3" stroke="currentColor" fill="none" stroke-width="1.3"/></svg></div>
+  <div class="btn">Export complaint pack…</div>
+ </div>
+
+ <div class="c">
+  <div class="lede">Your broadband dropped 3 times today.</div>
+  <div class="lede2">Your Wi-Fi and router stayed up each time, so the fault is on BT’s side. The longest drop was 6 minutes, at 21:14.</div>
+
+  <div class="path"><svg id="path" width="100%" height="96"></svg></div>
+
+  <div class="lanes" id="lanes"></div>
+  <div class="ticks"><div></div><div><span>18:00</span><span>21:00</span><span>00:00</span><span>03:00</span><span>06:00</span><span>09:00</span><span>12:00</span><span>15:00</span><span>now</span></div><div></div></div>
+  <div class="key"><span><i style="background:var(--ok)"></i>Working</span><span><i style="background:var(--warn)"></i>Slow or weak</span><span><i style="background:var(--bad)"></i>Down</span><span><i style="background:var(--gap)"></i>Computer asleep</span></div>
+
+  <div class="lower">
+   <div>
+    <h2>Network usage</h2>
+    <div class="cap">Everything this computer downloaded and uploaded, in Mbps. Culprit’s own checks used 9.6 MB today.</div>
+    <svg id="usage" width="100%" height="170"></svg>
+    <table>
+     <tr><th style="width:70px">Time</th><th>What happened</th><th style="width:90px">How long</th><th style="width:120px">Fault</th></tr>
+     <tr><td>21:14</td><td>Connection to BT lost, router still up</td><td>6 min 12 s</td><td><span class="f"><i style="background:var(--bad)"></i>Provider</span></td></tr>
+     <tr><td>02:47</td><td>Connection to BT lost, router still up</td><td>2 min 40 s</td><td><span class="f"><i style="background:var(--bad)"></i>Provider</span></td></tr>
+     <tr><td>11:05</td><td>Wi-Fi signal fell to −81 dBm</td><td>4 min 05 s</td><td><span class="f"><i style="background:var(--warn)"></i>Your Wi-Fi</span></td></tr>
+     <tr><td>13:31</td><td>Connection to BT lost, router still up</td><td>48 s</td><td><span class="f"><i style="background:var(--bad)"></i>Provider</span></td></tr>
+    </table>
+   </div>
+   <div>
+    <h2>Speed against your guarantee</h2>
+    <div class="cap">BT promised at least 300 Mbps. Two of the last twelve tests came in under it.</div>
+    <svg id="speed" width="100%" height="300"></svg>
+   </div>
+  </div>
+ </div>
+ <div class="sb"><span class="live"><i></i>Watching</span><span class="div"></span><span>Home Wi-Fi</span><span class="div"></span><span>BT Full Fibre 500</span><span class="div"></span><span>Next speed test 19:40</span><span style="margin-left:auto">Checks every 5 seconds</span></div>
+</div>
+<script>
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+// signal path
+(function(){
+  const s=document.getElementById('path'),W=s.getBoundingClientRect().width,y=34;
+  const nodes=[['This computer','MacBook Air'],['Wi-Fi','−52 dBm, strong'],['Router','2 ms, never dropped'],['BT','dropped 3 times'],['Internet','14 ms']];
+  const xs=nodes.map((_,i)=>20+(W-40)*i/(nodes.length-1));
+  let g='';
+  for(let i=0;i<nodes.length-1;i++){
+    const bad=i===2, a=xs[i]+9, b=xs[i+1]-9;
+    if(bad){const m=(a+b)/2;
+      g+=`<line x1="${a}" y1="${y}" x2="${m-14}" y2="${y}" stroke="${css('--ink')}" stroke-width="2"/>`;
+      g+=`<line x1="${m+14}" y1="${y}" x2="${b}" y2="${y}" stroke="${css('--ink')}" stroke-width="2"/>`;
+      g+=`<path d="M${m-14},${y} l6,-6 M${m+14},${y} l-6,6" stroke="${css('--ink')}" stroke-width="2" stroke-linecap="round"/>`;
+      g+=`<text x="${m}" y="${y-16}" text-anchor="middle" fill="${css('--bad')}" font-size="12" font-weight="600">3 breaks here</text>`;
+    } else g+=`<line x1="${a}" y1="${y}" x2="${b}" y2="${y}" stroke="${css('--ink')}" stroke-width="2"/>`;
+  }
+  nodes.forEach(([t,sub],i)=>{
+    const x=xs[i], st=i===3?'--bad':'--ok';
+    g+=`<circle cx="${x}" cy="${y}" r="8" fill="${css('--win')}" stroke="${css(st)}" stroke-width="2.5"/>`;
+    if(i===3) g+=`<circle cx="${x}" cy="${y}" r="3.5" fill="${css('--bad')}"/>`;
+    const anc=i===0?'start':i===nodes.length-1?'end':'middle', tx=i===0?x-8:i===nodes.length-1?x+8:x;
+    g+=`<text x="${tx}" y="${y+30}" text-anchor="${anc}" fill="${css('--ink')}" font-size="13" font-weight="600">${t}</text>`;
+    g+=`<text x="${tx}" y="${y+47}" text-anchor="${anc}" fill="${css(i===3?'--bad':'--ink2')}" font-size="12">${sub}</text>`;
+  });
+  s.innerHTML=g;
+})();
+// lanes (96 slots of 15 min, starting 18:00)
+const N=96, ev={wifi:[[68,70,'warn']],router:[],bt:[[12,13,'bad'],[35,36,'bad'],[78,79,'bad']],net:[[12,13,'bad'],[35,36,'bad'],[78,79,'bad']]};
+const sleep=[[41,52]];
+[['Wi-Fi','wifi','1 weak spell'],['Router','router','no problems'],['BT','bt','3 drops, 9 min'],['Internet','net','follows BT']].forEach(([k,id,r])=>{
+  let b='';
+  sleep.forEach(([a,z])=>b+=`<b style="left:${a/N*100}%;width:${(z-a)/N*100}%;background:var(--gap);top:0;height:8px"></b>`);
+  ev[id].forEach(([a,z,c])=>b+=`<b style="left:${a/N*100}%;width:max(4px,${(z-a)/N*100}%);background:var(--${c})"></b>`);
+  document.getElementById('lanes').insertAdjacentHTML('beforeend',`<div class="ln"><div class="k">${k}</div><div class="strip">${b}</div><div class="r">${r}</div></div>`);
+});
+// usage: stepped columns, one axis
+(function(){
+  let seed=11;const rnd=()=>{seed=(seed*16807)%2147483647;return(seed-1)/2147483646};
+  const s=document.getElementById('usage'),W=s.getBoundingClientRect().width,H=170,pl=30,pb=20,n=96;
+  const max=300,pt=12,x=i=>pl+(W-pl)*i/n,yy=v=>pt+(H-pb-pt)*(1-v/max);
+  let g='';
+  [0,100,200,300].forEach(v=>g+=`<line x1="${pl}" x2="${W}" y1="${yy(v)}" y2="${yy(v)}" stroke="${css('--rule')}"/><text x="${pl-6}" y="${yy(v)+4}" fill="${css('--ink3')}" font-size="10.5" text-anchor="end">${v}</text>`);
+  [12,35,78].forEach(i=>g+=`<rect x="${x(i)}" y="0" width="${x(i+1)-x(i)}" y="${pt}" height="${H-pb-pt}" fill="${css('--wash-bad')}"/>`);
+  g+=`<rect x="${x(41)}" y="0" width="${x(52)-x(41)}" height="${H-pb}" fill="${css('--rule')}" opacity=".5"/>`;
+  for(let i=0;i<n;i++){
+    if([12,35,78].includes(i)||(i>=41&&i<52))continue;
+    const h=(18+i*.25)%24, eve=(h>=19&&h<=23);
+    let d=25+(eve?150:0)+rnd()*55; if(i%13===4)d+=110*rnd();
+    let u=6+rnd()*9+(eve?10:0);
+    const w=x(i+1)-x(i)-1;
+    g+=`<rect x="${x(i)}" y="${yy(d)}" width="${w}" height="${H-pb-yy(d)}" fill="${css('--down')}"/>`;
+    g+=`<rect x="${x(i)}" y="${yy(u)}" width="${w}" height="${H-pb-yy(u)}" fill="${css('--up')}"/>`;
+  }
+  ['18:00','00:00','06:00','12:00','now'].forEach((t,k)=>g+=`<text x="${pl+(W-pl)*k/4}" y="${H-5}" fill="${css('--ink3')}" font-size="10.5" text-anchor="${k===0?'start':k===4?'end':'middle'}">${t}</text>`);
+  g+=`<text x="${x(46.5)}" y="14" text-anchor="middle" fill="${css('--ink3')}" font-size="10.5">asleep</text>`;
+  s.innerHTML=g;
+  s.insertAdjacentHTML('afterend',`<div class="key" style="margin:6px 0 0 30px"><span><i style="background:var(--down)"></i>Download</span><span><i style="background:var(--up)"></i>Upload</span><span><i style="background:var(--wash-bad);outline:1px solid var(--bad)"></i>Broadband down</span></div>`);
+})();
+// speed: dots against guarantee
+(function(){
+  const s=document.getElementById('speed'),W=s.getBoundingClientRect().width,H=300,pl=30,pb=22;
+  const v=[455,448,431,276,462,410,289,447,452,438,470,412],max=550,min=200;
+  const x=i=>pl+12+(W-pl-24)*i/(v.length-1), yy=k=>(H-pb)*(1-(k-min)/(max-min));
+  let g='';
+  [200,300,400,500].forEach(t=>g+=`<line x1="${pl}" x2="${W}" y1="${yy(t)}" y2="${yy(t)}" stroke="${css('--rule')}"/><text x="${pl-6}" y="${yy(t)+4}" fill="${css('--ink3')}" font-size="10.5" text-anchor="end">${t}</text>`);
+  g+=`<line x1="${pl}" x2="${W}" y1="${yy(300)}" y2="${yy(300)}" stroke="${css('--ink2')}" stroke-width="1.5" stroke-dasharray="5 4"/>`;
+  g+=`<text x="${W}" y="${yy(300)+15}" text-anchor="end" fill="${css('--ink2')}" font-size="11">guaranteed 300</text>`;
+  g+=`<polyline points="${v.map((k,i)=>x(i)+','+yy(k)).join(' ')}" fill="none" stroke="${css('--rule')}" stroke-width="1.5"/>`;
+  v.forEach((k,i)=>{const bad=k<300;g+=`<circle cx="${x(i)}" cy="${yy(k)}" r="${bad?5:4}" fill="${css(bad?'--bad':'--down')}" stroke="${css('--win')}" stroke-width="2"/>`;
+    if(bad)g+=`<text x="${x(i)}" y="${yy(k)+18}" text-anchor="middle" fill="${css('--bad')}" font-size="11">${k}</text>`;});
+  g+=`<text x="${pl}" y="${H-4}" fill="${css('--ink3')}" font-size="10.5">Mon</text><text x="${W}" y="${H-4}" text-anchor="end" fill="${css('--ink3')}" font-size="10.5">today</text>`;
+  s.innerHTML=g;
+})();
+</script>
+</body></html>

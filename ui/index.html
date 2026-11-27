@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Culprit</title>
+  <link rel="stylesheet" href="css/app.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <header class="tb" role="toolbar" aria-label="Culprit toolbar">
+    <div class="title">
+      <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8h4l2-4 2 8 2-4h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Culprit
+    </div>
+    <div class="seg" role="tablist" aria-label="Views" id="tabs">
+      <button role="tab" aria-selected="true" data-view="overview">Overview</button>
+      <button role="tab" aria-selected="false" data-view="timeline" tabindex="-1">Timeline</button>
+      <button role="tab" aria-selected="false" data-view="speed" tabindex="-1">Speed</button>
+      <button role="tab" aria-selected="false" data-view="usage" tabindex="-1">Usage</button>
+    </div>
+    <div class="sp"></div>
+    <select class="pop" id="range" aria-label="Time range">
+      <option value="1">Last hour</option>
+      <option value="24" selected>Last 24 hours</option>
+      <option value="168">Last 7 days</option>
+      <option value="720">Last 30 days</option>
+    </select>
+    <button class="btn primary" id="export-btn">Export complaint pack…</button>
+  </header>
+
+  <main id="main" role="tabpanel" aria-live="polite"></main>
+
+  <footer class="sb" role="status">
+    <span class="live unknown" id="sb-live"><i></i><span>Starting…</span></span>
+    <span class="div"></span><span id="sb-net">—</span>
+    <span class="div"></span><span id="sb-plan">—</span>
+    <span class="div"></span><span id="sb-speed">—</span>
+    <span class="right"><span id="sb-every">Checks every 5 seconds</span><span class="div"></span><button id="settings-btn" title="Settings (Ctrl+,)">Settings…</button></span>
+  </footer>
+</body>
+</html>

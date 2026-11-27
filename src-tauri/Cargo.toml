@@ -1,0 +1,27 @@
+[package]
+name = "culprit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Is it my Wi-Fi, my router, or my provider?"
+default-run = "culprit"
+
+[lib]
+name = "culprit_app"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+culprit-core = { path = "../crates/culprit-core" }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["sync", "time"] }
+log = "0.4"
