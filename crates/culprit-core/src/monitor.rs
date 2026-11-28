@@ -20,6 +20,10 @@ use crate::verdict::{self, classify, EventChange, EventTracker, LayerTracker};
 
 /// How long after waking before a lost connection counts as a drop.
 pub const SETTLE_AFTER_WAKE_MS: i64 = 45_000;
+/// Windows and macOS switch the network adapter off just before sleeping. A drop
+/// or slow spell that began this close to the last check before sleep is that,
+/// not a real fault, so it's thrown away rather than recorded.
+pub const PRE_SLEEP_GRACE_MS: i64 = 30_000;
 
 /// Live status pushed to the UI and tray on every cycle.
 #[derive(Debug, Clone, Serialize, Default)]
@@ -211,7 +215,7 @@ impl Monitor {
         // --- Sleep / wake: a long gap between cycles is "not monitoring", never a drop.
         if let Some(last) = self.last_cycle {
             if now - last > (4 * interval).max(30_000) {
-                self.flush(last);
+                self.flush_inner(last, Some(last - PRE_SLEEP_GRACE_MS));
                 let _ = self.store.insert_gap(&Gap { start: last, end: now, kind: "asleep".into() });
                 self.reset_trackers();
                 self.fingerprint.clear(); // network may have changed while asleep
@@ -421,15 +425,21 @@ impl Monitor {
 
     /// Close open spans and events (sleep, network change, shutdown).
     fn flush(&mut self, at: Ts) {
+        self.flush_inner(at, None);
+    }
+
+    /// Like `flush`, but anything that started at or after `discard_from` is
+    /// dropped instead of saved (used just before sleep, see PRE_SLEEP_GRACE_MS).
+    fn flush_inner(&mut self, at: Ts, discard_from: Option<Ts>) {
         let profile_id = self.profile.as_ref().map(|p| p.id).unwrap_or(0);
-        if let Some(EventChange::Closed { start, end, states, blame }) = self.events.flush(at) {
+        let fake = |start: Ts| discard_from.is_some_and(|d| start >= d);
+        if let Some(EventChange::Closed { start, end, states, .. }) = self.events.flush(at) {
             if let Some(id) = self.open_event_id.take() {
-                let _ = self.store.close_event(id, end, &states);
+                let _ = if fake(start) { self.store.discard_event(id) } else { self.store.close_event(id, end, &states) };
             }
-            let _ = (start, blame);
         }
         for (layer, (st, since)) in self.runs.drain() {
-            if st != LayerState::Up {
+            if st != LayerState::Up && !fake(since) {
                 let _ = self.store.insert_span(&Span { layer, start: since, end: at, state: st }, profile_id);
             }
         }

@@ -205,6 +205,12 @@ impl Store {
         Ok(c.last_insert_rowid())
     }
 
+    /// Remove an event that turned out not to be real (e.g. the adapter switching off for sleep).
+    pub fn discard_event(&self, id: i64) -> Result<()> {
+        self.c().execute("DELETE FROM events WHERE id=?1", [id])?;
+        Ok(())
+    }
+
     pub fn close_event(&self, id: i64, end: Ts, states: &LayerStates) -> Result<()> {
         self.c().execute(
             "UPDATE events SET end=?2, layer_states_json=?3 WHERE id=?1",
