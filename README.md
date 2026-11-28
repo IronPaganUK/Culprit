@@ -8,6 +8,31 @@ Free, open source, private (everything stays on your computer), and uses roughly
 
 > Culprit's logs support a complaint. They don't replace your provider's own line or speed tests.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
+    <img src="docs/images/overview-light.png" alt="Culprit's overview: the path from this computer to the internet, a day of drops for each part of the connection, network usage and speed tests" width="860">
+  </picture>
+</p>
+
+## What it looks like
+
+**When your connection drops**, the path shows exactly where it broke and the banner says whose side it's on:
+
+<p align="center"><img src="docs/images/live-drop.png" alt="The connection to BT drops: the path breaks between the router and BT, and the banner turns red" width="860"></p>
+
+**Hover over anything** for a plain-English explanation, open a problem to see what Culprit saw at the time, and export the lot for your provider:
+
+<p align="center"><img src="docs/images/tour.png" alt="Clicking through the Overview, Timeline, Speed and Usage views, then opening the complaint pack export" width="860"></p>
+
+| Timeline | Speed |
+|---|---|
+| <img src="docs/images/timeline.png" alt="Timeline view with every problem listed and one opened up"> | <img src="docs/images/speed.png" alt="Speed view with every test against the promised speed"> |
+| **Usage** | **Complaint pack** |
+| <img src="docs/images/usage.png" alt="Usage view with the network usage chart and what Culprit itself sends"> | <img src="docs/images/export.png" alt="The Export complaint pack window"> |
+
+<sub>Screenshots use the built-in demo data.</sub>
+
 ## Download
 
 Get the latest version from [Releases](../../releases): a `-setup.exe` for Windows, a `.dmg` for macOS, and an `.AppImage`, `.deb` or `.rpm` for Linux.
@@ -88,7 +113,7 @@ To work on the UI without building, serve `ui/` (`python -m http.server -d ui`);
 crates/culprit-core   Rust core: probes, verdict engine, SQLite storage, speed tests, PDF/CSV export, CLI
 src-tauri               Tauri 2 shell: window, tray icon + popover, autostart, notifications, IPC
 ui                      The interface (no framework, no build step)
-docs                    Design mockup
+docs                    Design mockup and README screenshots
 ```
 
 ## Privacy
