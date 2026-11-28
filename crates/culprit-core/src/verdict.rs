@@ -168,7 +168,11 @@ impl LayerTracker {
         if self.consecutive_fail >= DOWN_AFTER {
             return LayerState::Down;
         }
-        if self.loss_fraction() > 0.02 {
+        // Loss needs ~30 s of samples, or one lost ping at start-up reads as 50% loss.
+        // A single lost ping is noise (busy routers skip the odd one), so it takes
+        // at least two in the last minute to count as degraded.
+        let lost = self.recent.iter().filter(|(_, r)| r.is_none()).count();
+        if self.recent.len() >= 6 && lost >= 2 && self.loss_fraction() > 0.02 {
             return LayerState::Degraded;
         }
         if self.rtts.len() >= MEDIAN_MIN_SAMPLES {
@@ -349,6 +353,7 @@ pub fn describe(blame: Blame, dur_ms: i64, states: &LayerStates, provider: &str)
 /// Short description for the events table ("What happened").
 pub fn short_description(blame: Blame, states: &LayerStates, provider: &str) -> String {
     match blame {
+        Blame::Wifi if states.rssi_dbm.is_none() => "Connection to the router lost".into(),
         Blame::Wifi => "Wi-Fi connection lost".into(),
         Blame::WifiWeak => match states.rssi_dbm {
             Some(r) => format!("Wi-Fi signal fell to {} dBm", minus(r)),

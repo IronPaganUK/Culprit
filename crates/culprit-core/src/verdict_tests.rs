@@ -138,8 +138,9 @@ fn tracker_down_after_three_fails() {
     }
     assert_eq!(t.state(), Up);
     t.push(100_000, None);
-    assert_eq!(t.state(), Degraded, "one loss in a minute is > 2%");
+    assert_eq!(t.state(), Up, "one lost ping on its own is noise");
     t.push(105_000, None);
+    assert_eq!(t.state(), Degraded, "two lost in a minute is real loss");
     t.push(110_000, None);
     assert_eq!(t.state(), Down);
     assert_eq!(t.first_fail_ts(), Some(100_000));

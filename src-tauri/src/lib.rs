@@ -1,6 +1,8 @@
 //! Culprit desktop shell: window, tray / menu-bar icon, popover, notifications
 //! and IPC. All monitoring happens in `culprit-core`; this only wires it up.
 
+mod awake;
+
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
@@ -79,6 +81,9 @@ fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings)
         let _ = if s.launch_at_login { al.enable() } else { al.disable() };
     }
     apply_theme(&app, s.appearance);
+    if !state.demo {
+        awake::set(s.keep_awake);
+    }
     let _ = app.emit("settings", &s);
     Ok(s)
 }
@@ -352,8 +357,12 @@ pub fn run() {
                 let _ = if s.launch_at_login { al.enable() } else { al.disable() };
             }
 
+            // State must exist before any window loads, or the page's first
+            // commands race setup. So: manage first, then create the windows.
+            app.manage(AppState { store, settings, status: status.clone(), monitor: monitor.clone(), demo: demo_mode, db_path });
+
             // Popover window (hidden until the tray icon is clicked).
-            let pop = WebviewWindowBuilder::new(app, "popover", WebviewUrl::App("popover.html".into()))
+            let pop =WebviewWindowBuilder::new(app, "popover", WebviewUrl::App("popover.html".into()))
                 .title("Culprit")
                 .inner_size(POP_W, POP_H)
                 .resizable(false)
@@ -371,23 +380,27 @@ pub fn run() {
                 }
             });
 
-            // Closing the main window hides it; monitoring carries on in the tray.
-            if let Some(main) = app.get_webview_window("main") {
-                let m2 = main.clone();
-                main.on_window_event(move |e| {
-                    if let WindowEvent::CloseRequested { api, .. } = e {
-                        api.prevent_close();
-                        let _ = m2.hide();
-                    }
-                });
-                if !start_hidden {
-                    let _ = main.show();
+            // Main window. Closing it hides it; monitoring carries on in the tray.
+            let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                .title("Culprit")
+                .inner_size(1180.0, 860.0)
+                .min_inner_size(860.0, 560.0)
+                .center()
+                .visible(!start_hidden)
+                .build()?;
+            let m2 = main.clone();
+            main.on_window_event(move |e| {
+                if let WindowEvent::CloseRequested { api, .. } = e {
+                    api.prevent_close();
+                    let _ = m2.hide();
                 }
-            }
+            });
             apply_theme(&handle, s.appearance);
+            if !demo_mode && s.keep_awake {
+                awake::set(true);
+            }
 
             let tray = build_tray(&handle)?;
-            app.manage(AppState { store, settings, status: status.clone(), monitor: monitor.clone(), demo: demo_mode, db_path });
 
             // Push status to the UI and tray.
             let h2 = handle.clone();

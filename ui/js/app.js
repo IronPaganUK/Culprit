@@ -1,5 +1,5 @@
 import { invoke, listen, pickFolder, openUrl, revealFile, inTauri } from './api.js';
-import { esc, hhmm, dayHHMM, fmtDuration, axisLabels, renderPath, renderLanes, renderUsage, renderSpeed, fmtNum, tip } from './charts.js';
+import { esc, hhmm, dayHHMM, fmtDuration, axisLabels, renderPath, renderLanes, renderUsage, renderSpeedLine, byTimeOfDay, sameDay, fmtNum, tip } from './charts.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const state = {
@@ -33,11 +33,19 @@ async function boot() {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'e') { e.preventDefault(); openExport(); }
     if (e.key === 'Escape') closeSheet();
   });
-  listen('status', (s) => { state.status = s; statusBar(); });
+  listen('status', (s) => { state.status = s; statusBar(); livePath(); });
   listen('settings', (s) => { state.settings = s; applyAppearance(s.appearance); refresh(); });
   listen('open-export', openExport);
   listen('event-closed', () => refresh());
-  new ResizeObserver(debounce(() => state.ov && render(), 80)).observe($('#main'));
+  // Charts are drawn at a fixed pixel width, so redraw whenever the window changes
+  // size. Both hooks are used because a ResizeObserver alone was sometimes missed.
+  let lastW = 0;
+  const onResize = debounce(() => {
+    const w = $('#main').clientWidth;
+    if (w !== lastW && state.ov) { lastW = w; render(); }
+  }, 80);
+  new ResizeObserver(onResize).observe($('#main'));
+  window.addEventListener('resize', onResize);
   statusBar();
   await refresh();
   setInterval(refresh, 30_000);
@@ -81,9 +89,24 @@ function setupTabs() {
 // Status bar
 // ---------------------------------------------------------------------------
 
+// The signal path shows live round-trip times, so redraw it after every check.
+let pathBusy = false;
+async function livePath() {
+  const svg = document.getElementById('path');
+  if (!svg || pathBusy || document.hidden) return;
+  pathBusy = true;
+  try {
+    const ov = await invoke('get_overview', { hours: state.hours });
+    state.ov.path = ov.path; state.ov.breaks = ov.breaks;
+    renderPath(svg, state.ov);
+  } finally { pathBusy = false; }
+}
+
 function statusBar() {
   const s = state.status, set = state.settings;
   if (!s || !set) return;
+  const nl = document.getElementById('now-line');
+  if (nl) nl.outerHTML = nowLine();
   const live = $('#sb-live');
   live.className = 'live ' + (s.level || 'unknown');
   live.lastElementChild.textContent = !s.monitoring ? 'Starting…' : s.open_event ? s.sentence.replace(/\.$/, '') : 'Watching';
@@ -96,7 +119,12 @@ function statusBar() {
   else if (s.speed_test_note) sp = s.speed_test_note;
   else if (s.next_speed_test && s.next_speed_test < 8e15) sp = `Next speed test ${hhmm(s.next_speed_test)}`;
   $('#sb-speed').textContent = sp;
-  $('#sb-every').textContent = `Checks every ${set.interval_secs} seconds`;
+  const answered = ['router', 'provider', 'internet'].filter((k) => s.rtt?.[k] != null).length;
+  $('#sb-every').textContent = s.monitoring && s.ts
+    ? `Last check ${new Date(s.ts).toLocaleTimeString('en-GB')} · every ${set.interval_secs} s`
+    : `Checks every ${set.interval_secs} seconds`;
+  $('#sb-every').title = `${answered} of 3 checks answered at the last check`;
+  live.classList.remove('beat'); void live.offsetWidth; live.classList.add('beat');
 }
 
 // ---------------------------------------------------------------------------
@@ -117,39 +145,61 @@ function render() {
   m.scrollTop = keepScroll;
 }
 
+// "Right now" sits above the headline so it's always clear whether the
+// connection is working at this moment, separately from what happened earlier.
+function nowLine() {
+  const s = state.status;
+  if (!s) return '';
+  const sentence = !s.monitoring ? 'Starting up…' : s.level === 'ok' ? 'Everything is working right now.' : s.sentence;
+  return `<p class="now ${esc(s.level || 'unknown')}" id="now-line"><i></i><span>${esc(sentence)}</span></p>`;
+}
+
 function lede(c, ov) {
-  c.insertAdjacentHTML('beforeend', `<h1 class="lede">${esc(ov.headline)}</h1><p class="lede2">${esc(ov.support)}</p>`);
+  c.insertAdjacentHTML('beforeend', `${nowLine()}<h1 class="lede">${esc(ov.headline)}</h1><p class="lede2">${esc(ov.support)}</p>`);
 }
 
 function lanesBlock(c, ov) {
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.innerHTML = `<h2>What happened ${esc(ov.range_label)}</h2>`;
+  c.appendChild(card);
+  c = card;
   c.insertAdjacentHTML('beforeend', `<div class="lanes" id="lanes"></div>
     <div class="ticks" aria-hidden="true"><div></div><div>${axisLabels(ov.from, ov.to).map((t) => `<span>${t}</span>`).join('')}</div><div></div></div>
-    <div class="key"><span><i style="background:var(--ok)"></i>Working</span><span><i style="background:var(--warn)"></i>Slow or weak</span><span><i style="background:var(--bad)"></i>Down</span><span><i style="background:var(--gap)"></i>Computer asleep</span></div>`);
+    <div class="key"><span><i class="k-ok"></i>Working</span><span><i class="k-warn"></i>Slow or weak</span><span><i class="k-bad"></i>Down</span><span><i class="k-gap"></i>Not monitoring (asleep or off)</span></div>`);
   renderLanes($('#lanes', c), ov);
+  // The core zooms in while history is shorter than the chosen range; say so.
+  const asked = ov.to - state.hours * 3600e3;
+  if (ov.watching_since && ov.from > asked + 60e3) {
+    c.insertAdjacentHTML('beforeend', `<p class="cap" style="margin:8px 0 0 124px">Showing the time since Culprit started watching at ${esc(hhmm(ov.watching_since))}. The charts widen to the full ${esc($('#range').selectedOptions[0].textContent.toLowerCase())} as it keeps running.</p>`);
+  }
 }
 
 function overview(c, ov) {
   lede(c, ov);
-  c.insertAdjacentHTML('beforeend', `<div class="path"><svg id="path" role="img"></svg></div>`);
+  c.insertAdjacentHTML('beforeend', `<div class="card"><h2>Right now</h2><div class="path"><svg id="path" role="img"></svg></div></div>`);
   renderPath($('#path', c), ov);
   lanesBlock(c, ov);
   c.insertAdjacentHTML('beforeend', `<div class="lower">
-    <div>
+    <div class="card">
       <h2>Network usage</h2>
       <div class="cap">${esc(ov.usage.caption)}</div>
       <div class="chart"><svg id="usage" role="img"></svg></div>
-      <div class="key" style="margin:6px 0 0 34px"><span><i style="background:var(--down)"></i>Download</span><span><i style="background:var(--up)"></i>Upload</span><span><i style="background:var(--wash-bad);outline:1px solid var(--bad)"></i>Broadband down</span></div>
-      <div id="events"></div>
+      <div class="key" style="margin:8px 0 0"><span><i class="line" style="background:var(--down)"></i>Download</span><span><i class="line" style="background:var(--up)"></i>Upload</span><span><i style="background:var(--wash-bad);outline:1px solid var(--bad)"></i>Broadband down</span></div>
     </div>
-    <div>
+    <div class="card">
       <h2>Speed against your guarantee</h2>
-      <div class="cap">${esc(ov.speed.caption)}</div>
-      <div class="chart"><svg id="speed" role="img"></svg></div>
+      ${speedSentence(ov)}
+      ${ov.speed.tests.length > 1 || !ov.speed.tests.length ? `<div class="cap">${esc(ov.speed.caption)}</div>` : ''}
+      <div class="chart" style="margin-top:6px"><svg id="speed" role="img"></svg></div>
+      <p class="cap" style="margin-top:8px">${esc(nextTestLine())} <a id="see-speed">See all tests</a></p>
       ${speedTableView(ov)}
     </div>
-  </div>`);
+  </div>
+  <div class="card"><h2>Problems ${esc(ov.range_label)}</h2><div id="events"></div></div>`);
   renderUsage($('#usage', c), ov);
-  renderSpeed($('#speed', c), ov);
+  renderSpeedLine($('#speed', c), ov.speed.history || ov.speed.tests, ov.speed.guaranteed);
+  $('#see-speed', c).addEventListener('click', () => document.querySelector('[data-view="speed"]').click());
   eventsTable($('#events', c), ov, { limit: 8 });
 }
 
@@ -166,20 +216,53 @@ function timeline(c, ov) {
 function speed(c, ov) {
   const sp = ov.speed, st = state.status, set = state.settings;
   const med = sp.median_down != null ? `${Math.round(sp.median_down)} Mbps` : '—';
-  c.insertAdjacentHTML('beforeend', `<h1 class="lede">${sp.tests.length ? `Your median download speed is ${esc(med)}.` : 'No speed tests yet.'}</h1>
+  const hist = sp.history || sp.tests;
+  const g = sp.guaranteed;
+  const tod = byTimeOfDay(hist);
+  const maxMed = Math.max(g || 0, ...tod.map((p) => p.median || 0), 1);
+  const rows = tod.map((p) => {
+    if (!p.count) return `<tr><td>${p.name} <span class="cap">${p.hours}</span></td><td colspan="2" class="cap">No tests yet</td></tr>`;
+    const bad = g > 0 && p.median < g;
+    return `<tr><td>${p.name} <span class="cap">${p.hours}</span></td>
+      <td style="width:45%"><div class="bar"><b style="width:${(p.median / maxMed) * 100}%;background:var(${bad ? '--bad' : '--down'})"></b>${g > 0 ? `<s style="left:${(g / maxMed) * 100}%"></s>` : ''}</div></td>
+      <td class="tnum">${Math.round(p.median)} Mbps <span class="cap">typical, ${p.count} ${p.count === 1 ? 'test' : 'tests'}${bad ? ' · below guarantee' : ''}</span></td></tr>`;
+  }).join('');
+  c.insertAdjacentHTML('beforeend', `<h1 class="lede">${hist.length ? `Your connection typically gives you ${esc(med)}.` : 'No speed tests yet.'}</h1>
     <p class="lede2">${esc(sp.caption)}</p>
     <div style="margin:14px 0 4px;display:flex;gap:10px;align-items:center">
       <button class="btn" id="run-test" ${st?.speed_test_running || state.info.demo ? 'disabled' : ''}>${st?.speed_test_running ? 'Running…' : 'Run speed test now'}</button>
-      <span class="cap" style="margin:0">${esc(dataModeLine(set))}</span>
+      <span class="cap" style="margin:0">${esc(nextTestLine())} ${esc(dataModeLine(set))}</span>
     </div>
-    <div class="section"><div class="chart"><svg id="speed" role="img"></svg></div></div>
-    <div class="section"><h2>All tests (last 12)</h2>${speedTable(sp, true)}</div>`);
-  renderSpeed($('#speed', c), ov, 320);
+    <div class="section"><h2>Every test against the guarantee</h2>
+      <div class="cap">Each dot is one test${hist.length > 1 ? ` (${hist.length} in the last 30 days)` : ''}. Red dots came in under the dashed guarantee line. Hover over a dot for the details.</div>
+      <div class="chart"><svg id="speed" role="img"></svg></div></div>
+    <div class="section"><h2>By time of day</h2>
+      <div class="cap">Networks are busiest in the evening. If evenings are much slower than the rest of the day, that’s worth mentioning to your provider.</div>
+      <table class="tod">${rows}</table></div>
+    <div class="section"><h2>All tests</h2>${speedTable({ ...sp, tests: hist }, true)}</div>`);
+  renderSpeedLine($('#speed', c), hist, g, { height: 220 });
   $('#run-test', c).addEventListener('click', async (e) => {
     e.target.disabled = true; e.target.textContent = 'Running…';
     try { await invoke('run_speed_test'); } catch (err) { alert(err); }
     setTimeout(refresh, 45_000);
   });
+}
+
+// One plain sentence about the latest test, for the Overview.
+function speedSentence(ov) {
+  const t = ov.speed.tests.at(-1), g = ov.speed.guaranteed;
+  if (!t) return '';
+  const when = sameDay(t.ts) ? `at ${hhmm(t.ts)}` : dayHHMM(t.ts);
+  const vs = g > 0 ? (t.down_mbps < g ? `, <b style="color:var(--bad)">below</b> the ${fmtNum(g)} Mbps you were promised` : `, above the ${fmtNum(g)} Mbps you were promised`) : '';
+  return `<p style="font-size:14px;margin:2px 0 4px">Latest test: <b>${Math.round(t.down_mbps)} Mbps</b> ${esc(when)}${vs}.</p>`;
+}
+
+function nextTestLine() {
+  const s = state.status;
+  if (!s || state.settings?.data_mode === 'off') return 'Scheduled tests are off.';
+  if (s.speed_test_running) return 'A test is running now.';
+  if (s.speed_test_note) return s.speed_test_note + '.';
+  return s.next_speed_test && s.next_speed_test < 8e15 ? `Next test at ${hhmm(s.next_speed_test)}.` : '';
 }
 
 function dataModeLine(set) {
@@ -192,7 +275,7 @@ async function usage(c, ov) {
   c.insertAdjacentHTML('beforeend', `<h1 class="lede">Culprit used ${esc(fmtBytes(u.self_today))} of data today.</h1>
     <p class="lede2">That’s its own checks and speed tests. Everything else in the chart is the rest of this computer.</p>
     <div class="section"><h2>Network usage</h2><div class="cap">${esc(u.caption)}</div><div class="chart"><svg id="usage" role="img"></svg></div>
-    <div class="key" style="margin:6px 0 0 34px"><span><i style="background:var(--down)"></i>Download</span><span><i style="background:var(--up)"></i>Upload</span><span><i style="background:var(--wash-bad);outline:1px solid var(--bad)"></i>Broadband down</span><span><i style="background:var(--wash-gap)"></i>Asleep</span></div>
+    <div class="key" style="margin:8px 0 0"><span><i class="line" style="background:var(--down)"></i>Download</span><span><i class="line" style="background:var(--up)"></i>Upload</span><span><i style="background:var(--wash-bad);outline:1px solid var(--bad)"></i>Broadband down</span><span><i style="background:var(--wash-gap)"></i>Asleep</span></div>
     ${usageTableView(ov)}</div>
     <div class="section"><h2>About this app’s network activity</h2><div class="cap">These are the only things Culprit sends over the network. Nothing about you or your browsing leaves this computer.</div><div id="activity"></div></div>`);
   renderUsage($('#usage', c), ov, 220);
@@ -230,7 +313,7 @@ function eventsTable(el, ov, { limit = 0, expandable = false } = {}) {
       <td><span class="f"><i style="background:${faultColor(r)}"></i>${esc(r.fault)}</span></td></tr>`;
     if (expandable && open) {
       const s = r.states, ev = [];
-      ev.push(s.wifi === 'down' ? 'Wi-Fi was down' : s.rssi_dbm != null ? `Wi-Fi was up (${String(s.rssi_dbm).replace('-', '−')} dBm)` : 'Local link was up');
+      ev.push(s.wifi === 'down' ? 'Wi-Fi was down' : s.rssi_dbm != null ? `Wi-Fi was up (${String(s.rssi_dbm).replace('-', '−')} dBm)` : 'Cable connection was up');
       ev.push(`router ${s.router === 'down' ? 'not answering' : 'answering'}`);
       ev.push(`${ov.provider} hop ${s.provider === 'down' ? 'silent' : s.provider === 'unknown' ? 'not checked' : 'answering'}`);
       ev.push(`internet ${s.internet === 'down' ? 'unreachable' : s.internet === 'degraded' ? 'slow' : 'reachable'}`);
@@ -286,8 +369,9 @@ function fmtBytes(b) {
 
 let sheetEl = null, lastFocus = null;
 function openSheet(html, { wide = false, dismissable = true } = {}) {
-  closeSheet();
-  lastFocus = document.activeElement;
+  const replacing = !!sheetEl;
+  if (sheetEl) { sheetEl.remove(); sheetEl = null; }
+  if (!replacing) lastFocus = document.activeElement;
   sheetEl = document.createElement('div');
   sheetEl.className = 'scrim';
   sheetEl.innerHTML = `<div class="sheet${wide ? ' wide' : ''}" role="dialog" aria-modal="true">${html}</div>`;
@@ -309,6 +393,18 @@ function trapFocus(e) {
   if (!f.length) return;
   if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f.at(-1).focus(); }
   else if (!e.shiftKey && document.activeElement === f.at(-1)) { e.preventDefault(); f[0].focus(); }
+}
+
+function wireLinks(el) {
+  el.querySelectorAll('[data-url]').forEach((a) => {
+    a.href = a.dataset.url;
+    a.addEventListener('click', (e) => {
+      e.preventDefault();
+      openUrl(a.dataset.url).catch((err) => alert(`Couldn’t open the link. It’s ${a.dataset.url}
+
+${err}`));
+    });
+  });
 }
 
 const OFCOM_SPEED = 'https://www.ofcom.org.uk/phones-and-broadband/broadband-and-mobile-coverage/broadband-speeds';
@@ -345,9 +441,10 @@ function openOnboarding() {
   };
   const draw = () => {
     const el = openSheet(`<div class="body"><div class="steps">${steps.map((_, i) => `<i class="${i <= step ? 'on' : ''}"></i>`).join('')}</div>${steps[step]()}</div>
-      <div class="foot"><span class="left">Step ${step + 1} of 3</span>${step ? '<button class="btn" id="ob-back">Back</button>' : ''}<button class="btn primary" id="ob-next">${step === 2 ? 'Start watching' : 'Continue'}</button></div>`, { dismissable: false });
-    el.querySelectorAll('[data-url]').forEach((a) => a.addEventListener('click', () => openUrl(a.dataset.url)));
+      <div class="foot"><span class="left">Step ${step + 1} of 3</span>${step < 2 ? '<button class="btn" id="ob-skip">Skip</button>' : ''}${step ? '<button class="btn" id="ob-back">Back</button>' : ''}<button class="btn primary" id="ob-next">${step === 2 ? 'Start watching' : 'Continue'}</button></div>`, { dismissable: false });
+    wireLinks(el);
     $('#ob-back', el)?.addEventListener('click', () => { read(); step--; draw(); });
+    $('#ob-skip', el)?.addEventListener('click', () => { step++; draw(); });
     $('#ob-next', el).addEventListener('click', async () => {
       read();
       if (step < 2) { step++; draw(); return; }
@@ -380,6 +477,8 @@ async function openSettings() {
       <label for="st-app">Appearance</label><div><select id="st-app" class="field" style="width:160px">${[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => `<option value="${v}" ${s.appearance === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <span class="lbl"></span><div class="choice">
         <label class="check"><input type="checkbox" id="st-login" ${s.launch_at_login ? 'checked' : ''}> Start when I log in</label>
+        <label class="check"><input type="checkbox" id="st-awake" ${s.keep_awake ? 'checked' : ''}> Keep this computer awake so Culprit can keep watching</label>
+        <div class="help" style="margin:-2px 0 0 22px">A sleeping computer switches its network off, so nothing can be checked. This stops it sleeping on its own. Closing a laptop lid or choosing Sleep still sleeps it, and it uses more power.</div>
         <label class="check"><input type="checkbox" id="st-notify" ${s.notifications ? 'checked' : ''}> Notify me when the connection drops</label></div>
 
       <h3>For the complaint pack (optional)</h3>
@@ -394,7 +493,7 @@ async function openSettings() {
       <span class="lbl"></span><div class="cap">Culprit’s logs support a complaint but don’t replace your provider’s own line or speed tests. No accounts, no telemetry.</div>
     </div></div>
     <div class="foot"><button class="btn" id="st-cancel">Cancel</button><button class="btn primary" id="st-save">Done</button></div>`, { wide: true });
-  el.querySelectorAll('[data-url]').forEach((a) => a.addEventListener('click', () => openUrl(a.dataset.url)));
+  wireLinks(el);
   $('#st-int', el).addEventListener('input', (e) => ($('#st-int-v', el).textContent = `${e.target.value} seconds`));
   $('#st-app', el).addEventListener('change', (e) => applyAppearance(e.target.value));
   $('#st-cancel', el).addEventListener('click', () => { applyAppearance(state.settings.appearance); closeSheet(); });
@@ -403,7 +502,7 @@ async function openSettings() {
       provider_name: $('#st-prov', el).value.trim(), plan_name: $('#st-plan', el).value.trim(),
       guaranteed_mbps: Number($('#st-g', el).value) || 0, interval_secs: Number($('#st-int', el).value),
       data_mode: el.querySelector('input[name=st-dm]:checked').value, appearance: $('#st-app', el).value,
-      launch_at_login: $('#st-login', el).checked, notifications: $('#st-notify', el).checked,
+      launch_at_login: $('#st-login', el).checked, notifications: $('#st-notify', el).checked, keep_awake: $('#st-awake', el).checked,
       your_name: $('#st-name', el).value.trim(), account_ref: $('#st-acc', el).value.trim(), address: $('#st-addr', el).value.trim(),
     });
     state.settings = await invoke('save_settings', { settings: s });

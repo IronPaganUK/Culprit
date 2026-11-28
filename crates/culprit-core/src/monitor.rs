@@ -18,6 +18,9 @@ use crate::store::{Profile, Store};
 use crate::types::*;
 use crate::verdict::{self, classify, EventChange, EventTracker, LayerTracker};
 
+/// How long after waking before a lost connection counts as a drop.
+pub const SETTLE_AFTER_WAKE_MS: i64 = 45_000;
+
 /// Live status pushed to the UI and tray on every cycle.
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct Status {
@@ -126,6 +129,9 @@ struct Monitor {
     busy_bps: Arc<AtomicU64>,
     last_cycle: Option<Ts>,
     last_compact: Ts,
+    /// After waking or starting, network adapters take a while to come back.
+    /// Until this time, nothing counts as down.
+    settle_until: Ts,
     speed: Arc<speedtest::Scheduler>,
 }
 
@@ -163,6 +169,7 @@ impl Monitor {
             busy_bps: busy,
             last_cycle: None,
             last_compact: 0,
+            settle_until: now_ms() + 15_000,
             speed,
         }
     }
@@ -208,6 +215,7 @@ impl Monitor {
                 let _ = self.store.insert_gap(&Gap { start: last, end: now, kind: "asleep".into() });
                 self.reset_trackers();
                 self.fingerprint.clear(); // network may have changed while asleep
+                self.settle_until = now + SETTLE_AFTER_WAKE_MS;
             }
         }
         self.last_cycle = Some(now);
@@ -323,7 +331,16 @@ impl Monitor {
         }
 
         // --- Verdict and events.
-        let verdict = classify(&s);
+        // Just woken up: the adapter is still reconnecting, which isn't a real drop.
+        let settling = now < self.settle_until;
+        if settling {
+            for l in Layer::ALL {
+                if s.get(l) == LayerState::Down {
+                    s.set(l, LayerState::Unknown);
+                }
+            }
+        }
+        let verdict = if settling { None } else { classify(&s) };
         let hint = verdict.and_then(|b| {
             let layer = match b {
                 Blame::Router => Layer::Router,

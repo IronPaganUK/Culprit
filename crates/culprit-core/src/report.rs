@@ -43,6 +43,8 @@ pub struct Overview {
     pub usage: Usage,
     pub speed: SpeedSummary,
     pub has_data: bool,
+    /// When Culprit first started recording (None for demo data).
+    pub watching_since: Option<Ts>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -51,6 +53,10 @@ pub struct PathNode {
     pub detail: String,
     /// "ok" | "warn" | "bad" | "unknown"
     pub level: String,
+    /// One or two plain sentences shown on hover.
+    pub explain: String,
+    /// What happened earlier, e.g. "1 drop since 18:14". Shown small, under the detail.
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -111,6 +117,8 @@ pub struct SpeedSummary {
     pub below: usize,
     pub caption: String,
     pub median_down: Option<f64>,
+    /// Every test in the last 30 days, oldest first (the Speed tab shows them all).
+    pub history: Vec<SpeedTest>,
 }
 
 pub fn range_label(from: Ts, to: Ts) -> &'static str {
@@ -153,7 +161,7 @@ pub fn event_rows(events: &[Event], provider: &str, now: Ts) -> Vec<EventRow> {
                 when: day_hhmm(e.start),
                 what: verdict::short_description(e.blame, &e.states, provider),
                 sentence: verdict::describe(e.blame, d, &e.states, provider),
-                fault: e.blame.label().into(),
+                fault: if e.blame == Blame::Wifi && e.states.rssi_dbm.is_none() { "Your cable".into() } else { e.blame.label().into() },
                 level: e.blame.severity().into(),
                 provider: e.blame.is_provider(),
                 outage: e.blame.is_outage(),
@@ -163,16 +171,40 @@ pub fn event_rows(events: &[Event], provider: &str, now: Ts) -> Vec<EventRow> {
         .collect()
 }
 
-pub fn build(store: &Store, settings: &Settings, status: &Status, from: Ts, to: Ts) -> Overview {
+/// Shortest span the charts zoom in to while history is short.
+const MIN_VIEW_MS: i64 = 15 * 60_000;
+
+pub fn build(store: &Store, settings: &Settings, status: &Status, range_from: Ts, to: Ts) -> Overview {
     let now = to;
+    // While Culprit has only been running for part of the range, zoom every
+    // chart to the time it has actually been watching (at least 15 minutes),
+    // instead of drawing a sliver at the right-hand edge of an empty range.
+    let first_sample = store.first_sample_ts();
+    let from = match first_sample {
+        Some(first) if first > range_from => range_from.max(first.min(to - MIN_VIEW_MS)),
+        _ => range_from,
+    };
     let profile = if status.profile_id > 0 { status.profile_id } else { store.home_profile_id() };
     let provider = settings.provider();
     let prov_cap = if settings.provider_name.trim().is_empty() { "Your provider".to_string() } else { provider.clone() };
     let events = store.events(from, to, profile).unwrap_or_default();
     let spans = store.spans(from, to, profile).unwrap_or_default();
-    let gaps = store.gaps(from, to).unwrap_or_default();
+    let mut gaps = store.gaps(from, to).unwrap_or_default();
+    // Before Culprit first ran there is no data: show it as not monitoring, never as "working".
+    match first_sample {
+        Some(first) if first > from => gaps.insert(0, Gap { start: from, end: first.min(to), kind: "not_running".into() }),
+        // No samples but there is history (demo data, or imported): nothing to grey out.
+        None if !status.monitoring || !events.is_empty() => {}
+        None => gaps.insert(0, Gap { start: from, end: status.ts.max(from), kind: "not_running".into() }),
+        _ => {}
+    }
     let has_data = store.last_sample_ts().is_some() || !events.is_empty();
-    let label = range_label(from, to);
+    // Don't claim a whole day of good news after a few minutes of watching.
+    let label = match first_sample {
+        Some(first) if first > range_from + 600_000 || (first > range_from && to - first < 3_600_000) => format!("since {}", if to - first > 86_400_000 { day_hhmm(first) } else { hhmm(first) }),
+        _ => range_label(from, to).to_string(),
+    };
+    let label = label.as_str();
 
     let prov_drops: Vec<&Event> = events.iter().filter(|e| e.blame.is_provider() && e.blame.is_outage()).collect();
     let wifi_drops: Vec<&Event> = events.iter().filter(|e| matches!(e.blame, Blame::Wifi)).collect();
@@ -223,7 +255,8 @@ pub fn build(store: &Store, settings: &Settings, status: &Status, from: Ts, to: 
         if weakest.is_some_and(|r| r < verdict::WEAK_RSSI_DBM) {
             s.push_str(" The signal was weak, so moving closer to the router or adding a mesh node may help.");
         }
-        (format!("Your Wi-Fi had problems {} {label}.", times(n)), s)
+        let what = if status.wireless || !status.monitoring { "Your Wi-Fi had problems" } else { "Your cable connection dropped" };
+        (format!("{what} {} {label}.", times(n)), s)
     } else if !dns_fails.is_empty() {
         (
             format!("Websites failed to load {} {label}.", times(dns_fails.len())),
@@ -237,7 +270,7 @@ pub fn build(store: &Store, settings: &Settings, status: &Status, from: Ts, to: 
     } else {
         (
             format!("No drops {label}."),
-            format!("Your Wi-Fi, router and {} line all stayed up.", poss(&provider)),
+            format!("Your {}, router and {} line all stayed up.", if status.wireless || !status.monitoring { "Wi-Fi" } else { "connection" }, poss(&provider)),
         )
     };
 
@@ -249,68 +282,98 @@ pub fn build(store: &Store, settings: &Settings, status: &Status, from: Ts, to: 
         LayerState::Down => "bad",
         LayerState::Unknown => "unknown",
     };
-    let worst = |a: &str, b: &str| -> String {
-        let r = |x: &str| match x {
-            "bad" => 3,
-            "warn" => 2,
-            "ok" => 1,
-            _ => 0,
-        };
-        if r(a) >= r(b) { a.into() } else { b.into() }
+    let ms = |l: &str| status.rtt.get(l).copied().flatten().map(|v| format!("{:.0} ms", v.max(1.0).round()));
+    let wired = !status.wireless && status.monitoring;
+    let since = label; // "today", "since 18:14", ...
+    let fast = |l: &str| match ms(l) {
+        Some(m) => format!(" Replies take {m} (thousandths of a second), which is normal."),
+        None => String::new(),
     };
-    let ms = |l: &str| status.rtt.get(l).copied().flatten().map(|v| if v < 10.0 { format!("{v:.0} ms") } else { format!("{:.0} ms", v.round()) });
-    let wifi_detail = if !status.wireless && status.monitoring {
-        if live.wifi == LayerState::Down { "not connected".into() } else { "wired (Ethernet)".into() }
+    // A short note under a node about what happened earlier, e.g. "1 drop since 18:14".
+    let history = |n: usize, what: &str| -> Option<String> {
+        (n > 0).then(|| format!("{} {since}", plural(n, what, &format!("{what}s"))))
+    };
+
+    // The circles and the line show what is happening RIGHT NOW. Earlier problems
+    // are a small note under the circle, never a break in the line.
+    let (wifi_detail, wifi_explain) = if live.wifi == LayerState::Down {
+        ("Not connected".to_string(), "This computer has lost its connection to your router right now.".to_string())
+    } else if wired {
+        ("Plugged in".into(), "This computer is connected to your router with a cable, so Wi-Fi isn\u{2019}t involved.".into())
     } else if let Some(r) = status.rssi_dbm {
-        let q = if r >= -60 { "strong" } else if r >= -70 { "good" } else if r >= -75 { "fair" } else { "weak" };
-        format!("{} dBm, {q}", verdict::minus(r))
-    } else if live.wifi == LayerState::Down {
-        "not connected".into()
+        let q = if r >= -60 { "Strong signal" } else if r >= -70 { "Good signal" } else if r >= -75 { "Fair signal" } else { "Weak signal" };
+        (q.into(), format!("How well this computer hears your router over Wi-Fi. The signal is {} dBm: above \u{2212}60 is strong, below \u{2212}75 is weak and can cause drops.", verdict::minus(r)))
     } else {
-        "connected".into()
+        ("Connected".into(), "This computer is connected to your router over Wi-Fi.".into())
     };
-    let wifi_hist = if !wifi_drops.is_empty() { "bad" } else { "ok" };
-    let router_detail = if !router_drops.is_empty() {
-        format!("dropped {}", times(router_drops.len()))
+    let wifi_note = history(wifi_drops.len(), "drop").or_else(|| history(wifi_weak.len(), "weak spell"));
+
+    let (router_detail, router_explain) = if live.router == LayerState::Down {
+        ("Not answering".to_string(), "Your router has stopped answering right now. The problem is inside your home, not with your provider.".to_string())
+    } else if ms("router").is_some() {
+        let earlier = if router_drops.is_empty() {
+            format!(" It has answered every time {since}.")
+        } else {
+            format!(" It stopped answering {} {since}; when that happens the problem is inside your home, not with {provider}.", times(router_drops.len()))
+        };
+        ("Working".into(), format!("Culprit asks your router \u{201c}are you there?\u{201d} every {} seconds.{earlier}{}", settings.interval_secs, fast("router")))
     } else {
-        match ms("router") {
-            Some(m) if has_data => format!("{m}, never dropped"),
-            Some(m) => m,
-            None => "waiting\u{2026}".into(),
+        ("Checking\u{2026}".into(), "Waiting for the first answer from your router.".into())
+    };
+    let router_note = history(router_drops.len(), "drop");
+
+    let prov_down_now = live.provider == LayerState::Down
+        || (live.internet == LayerState::Down && live.router != LayerState::Down && live.wifi != LayerState::Down);
+    let (prov_detail, prov_explain) = if prov_down_now {
+        ("Down right now".to_string(), format!("Your router is fine, but {} line isn\u{2019}t getting through. That\u{2019}s on {}\u{2019}s side.", poss(&provider), prov_cap))
+    } else {
+        let earlier = if prov_drops.is_empty() {
+            format!(" No drops on {} side {since}.", poss(&provider))
+        } else {
+            format!(" It dropped {} {since} while your router was working, which points to a fault on {}\u{2019}s side.", times(prov_drops.len()), prov_cap)
+        };
+        if status.provider_hop.is_none() && status.monitoring {
+            ("Working".into(), format!("{}\u{2019}s equipment doesn\u{2019}t answer checks directly, so Culprit judges it by whether the internet can be reached.{earlier}", prov_cap))
+        } else if ms("provider").is_some() {
+            ("Working".into(), format!("The first part of {} network, just past your router. Culprit checks it every {} seconds.{earlier}{}", poss(&provider), settings.interval_secs, fast("provider")))
+        } else {
+            ("Checking\u{2026}".into(), format!("Finding the first part of {} network.", poss(&provider)))
         }
     };
-    let prov_detail = if !prov_drops.is_empty() {
-        format!("dropped {}", times(prov_drops.len()))
-    } else if status.provider_hop.is_none() && status.monitoring {
-        "hop not answering".into()
-    } else {
-        ms("provider").unwrap_or_else(|| "waiting\u{2026}".into())
+    let prov_note = history(prov_drops.len(), "drop");
+
+    let (inet_detail, inet_explain) = match live.internet {
+        LayerState::Down if !prov_down_now => ("Can\u{2019}t reach it".to_string(), "None of the big public servers Culprit checks are answering.".to_string()),
+        LayerState::Down => ("Can\u{2019}t reach it".to_string(), format!("Nothing past {} line is reachable while it\u{2019}s down.", poss(&provider))),
+        LayerState::Degraded => ("Slow".into(), format!("The internet is answering, but slowly.{}", ms("internet").map(|m| format!(" Replies take {m}.")).unwrap_or_default())),
+        _ if ms("internet").is_some() => ("Working".into(), format!("Culprit checks three big public servers (Cloudflare, Google and Quad9). The internet only counts as down if all three stop answering.{}", fast("internet"))),
+        _ => ("Checking\u{2026}".into(), "Waiting for the first answer from the internet.".into()),
     };
-    let inet_detail = if live.internet == LayerState::Down { "unreachable".into() } else { ms("internet").unwrap_or_else(|| "waiting\u{2026}".into()) };
+    let inet_note = history(dns_fails.len(), "lookup failure");
+
     let computer = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_default();
     let computer_detail = if computer.is_empty() { status.iface.clone() } else { title_case(&computer) };
+    let link_name = if wired { "Cable" } else { "Wi-Fi" };
+    let node = |name: String, detail: String, level: &str, explain: String, note: Option<String>| PathNode { name, detail, level: level.into(), explain, note };
     let path = vec![
-        PathNode { name: "This computer".into(), detail: computer_detail, level: "ok".into() },
-        PathNode { name: if status.wireless || !status.monitoring { "Wi-Fi".into() } else { "Local link".into() }, detail: wifi_detail, level: worst(lvl(live.wifi), wifi_hist) },
-        PathNode { name: "Router".into(), detail: router_detail, level: worst(lvl(live.router), if router_drops.is_empty() { "ok" } else { "bad" }) },
-        PathNode { name: prov_cap.clone(), detail: prov_detail, level: worst(if live.provider == LayerState::Unknown { "ok" } else { lvl(live.provider) }, if prov_drops.is_empty() { "ok" } else { "bad" }) },
-        PathNode { name: "Internet".into(), detail: inet_detail, level: worst(lvl(live.internet), if dns_fails.is_empty() { "ok" } else { "warn" }) },
+        node("This computer".into(), computer_detail, "ok", "The computer Culprit is running on. Every check starts here.".into(), None),
+        node(link_name.into(), wifi_detail, lvl(live.wifi), wifi_explain, wifi_note),
+        node("Router".into(), router_detail, lvl(live.router), router_explain, router_note),
+        node(prov_cap.clone(), prov_detail, if prov_down_now { "bad" } else if live.provider == LayerState::Unknown { "ok" } else { lvl(live.provider) }, prov_explain, prov_note),
+        node("Internet".into(), inet_detail, lvl(live.internet), inet_explain, inet_note),
     ];
+
+    // The line is broken only where the connection is broken right now.
     let mut breaks = vec![];
-    let brk = |n: usize, link: usize, level: &str| PathBreak { link, caption: if n == 1 { "1 break here".into() } else { format!("{n} breaks here") }, level: level.into() };
-    if !wifi_drops.is_empty() {
-        breaks.push(brk(wifi_drops.len(), 0, "bad"));
-    }
-    if !router_drops.is_empty() {
-        breaks.push(brk(router_drops.len(), 1, "bad"));
-    }
-    let hop_drops = prov_drops.iter().filter(|e| e.blame == Blame::Provider).count();
-    let up_drops = prov_drops.len() - hop_drops;
-    if hop_drops > 0 {
-        breaks.push(brk(hop_drops, 2, "bad"));
-    }
-    if up_drops > 0 {
-        breaks.push(brk(up_drops, 3, "bad"));
+    let brk = |link: usize| PathBreak { link, caption: "Broken here now".into(), level: "bad".into() };
+    if live.wifi == LayerState::Down {
+        breaks.push(brk(0));
+    } else if live.router == LayerState::Down {
+        breaks.push(brk(1));
+    } else if prov_down_now && live.provider == LayerState::Down {
+        breaks.push(brk(2));
+    } else if prov_down_now {
+        breaks.push(brk(3));
     }
 
     // ----- Lanes -----
@@ -356,7 +419,7 @@ pub fn build(store: &Store, settings: &Settings, status: &Status, from: Ts, to: 
         "no problems".into()
     };
     let lanes = vec![
-        Lane { key: "wifi".into(), label: if status.wireless || !status.monitoring { "Wi-Fi".into() } else { "Local link".into() }, summary: lane_summary(&wifi_drops, &wifi_weak, "weak spell"), segments: seg(Layer::Wifi) },
+        Lane { key: "wifi".into(), label: if status.wireless || !status.monitoring { "Wi-Fi".into() } else { "Cable".into() }, summary: lane_summary(&wifi_drops, &wifi_weak, "weak spell"), segments: seg(Layer::Wifi) },
         Lane { key: "router".into(), label: "Router".into(), summary: lane_summary(&router_drops, &router_slow, "slow spell"), segments: seg(Layer::Router) },
         Lane { key: "provider".into(), label: prov_cap.clone(), summary: lane_summary(&prov_only, &prov_slow, "slow spell"), segments: seg(Layer::Provider) },
         Lane { key: "internet".into(), label: "Internet".into(), summary: inet_summary, segments: seg(Layer::Internet) },
@@ -381,11 +444,8 @@ pub fn build(store: &Store, settings: &Settings, status: &Status, from: Ts, to: 
     );
 
     // ----- Speed -----
-    let tests = {
-        let all = store.speed_tests(now - 30 * 86_400_000, now + 1, profile).unwrap_or_default();
-        let n = all.len();
-        all.into_iter().skip(n.saturating_sub(12)).collect::<Vec<_>>()
-    };
+    let history = store.speed_tests(now - 30 * 86_400_000, now + 1, profile).unwrap_or_default();
+    let tests = history.iter().skip(history.len().saturating_sub(12)).cloned().collect::<Vec<_>>();
     let g = settings.guaranteed_mbps;
     let below = if g > 0.0 { tests.iter().filter(|t| t.down_mbps < g).count() } else { 0 };
     let speed_caption = if tests.is_empty() {
@@ -398,10 +458,11 @@ pub fn build(store: &Store, settings: &Settings, status: &Status, from: Ts, to: 
     } else {
         let promised = format!("{prov_cap} promised at least {} Mbps.", g.round() as i64);
         let n = tests.len();
-        let last = if n == 1 { "the only test".to_string() } else { format!("the last {}", number_word(n)) };
-        match below {
-            0 => format!("{promised} All of {last} came in above it."),
-            k => format!("{promised} {} of {last} came in under it.", capitalise(&number_word(k))),
+        match (n, below) {
+            (1, 0) => format!("{promised} The only test so far came in above it."),
+            (1, _) => format!("{promised} The only test so far came in under it."),
+            (_, 0) => format!("{promised} All of the last {} came in above it.", number_word(n)),
+            (_, k) => format!("{promised} {} of the last {} came in under it.", capitalise(&number_word(k)), number_word(n)),
         }
     };
     let median_down = verdict::median(tests.iter().map(|t| t.down_mbps));
@@ -419,8 +480,9 @@ pub fn build(store: &Store, settings: &Settings, status: &Status, from: Ts, to: 
         gaps,
         events: event_rows(&events, &provider, now),
         usage: Usage { bucket_ms, buckets, self_bytes, self_today, caption: usage_caption },
-        speed: SpeedSummary { guaranteed: g, tests, below, caption: speed_caption, median_down },
+        speed: SpeedSummary { guaranteed: g, tests, below, caption: speed_caption, median_down, history },
         has_data,
+        watching_since: first_sample,
     }
 }
 

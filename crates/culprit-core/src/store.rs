@@ -139,6 +139,14 @@ impl Store {
         tx.commit()
     }
 
+    /// When monitoring first started (raw samples or their 1-minute aggregates).
+    pub fn first_sample_ts(&self) -> Option<Ts> {
+        self.c()
+            .query_row("SELECT MIN(t) FROM (SELECT MIN(ts) t FROM samples UNION ALL SELECT MIN(minute) FROM samples_minute)", [], |r| r.get::<_, Option<Ts>>(0))
+            .ok()
+            .flatten()
+    }
+
     pub fn last_sample_ts(&self) -> Option<Ts> {
         self.c().query_row("SELECT MAX(ts) FROM samples", [], |r| r.get::<_, Option<Ts>>(0)).ok().flatten()
     }
