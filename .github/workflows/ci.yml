@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [master]
     tags: ["v*"]
   pull_request:
 
@@ -54,3 +54,41 @@ jobs:
           releaseName: Culprit ${{ github.ref_name }}
           releaseDraft: true
           args: ${{ matrix.args }}
+
+  # Once every platform has uploaded, add a SHA-256 for each file to the draft
+  # release (as SHA256SUMS.txt and in the notes) so downloads can be checked.
+  checksums:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Add checksums to the release
+        run: |
+          mkdir files && cd files
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY"
+          rm -f SHA256SUMS.txt
+          sha256sum -- * > ../SHA256SUMS.txt
+          cd ..
+          gh release upload "$TAG" SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
+          {
+            echo "Download the file for your system below."
+            echo
+            echo "- **Windows:** the \`-setup.exe\`"
+            echo "- **macOS:** the \`.dmg\`"
+            echo "- **Linux:** the \`.AppImage\`, \`.deb\` or \`.rpm\`"
+            echo
+            echo "Culprit isn't code-signed yet, so your system might warn you the first time you open it. On Windows, if SmartScreen appears, click **More info**, then **Run anyway**. On a Mac, if it says the app can't be opened, right-click it and choose **Open**. The macOS and Linux versions haven't been tested yet."
+            echo
+            echo "### SHA-256 checksums"
+            echo
+            echo '```'
+            cat SHA256SUMS.txt
+            echo '```'
+            echo
+            echo "To check a download on Windows: \`Get-FileHash .\<file> -Algorithm SHA256\`. On macOS or Linux: \`shasum -a 256 <file>\`."
+          } > notes.md
+          gh release edit "$TAG" --notes-file notes.md --repo "$GITHUB_REPOSITORY"

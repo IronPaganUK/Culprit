@@ -8,6 +8,26 @@ Free, open source, private (everything stays on your computer), and uses roughly
 
 > Culprit's logs support a complaint. They don't replace your provider's own line or speed tests.
 
+## Download
+
+Get the latest version from [Releases](../../releases): a `-setup.exe` for Windows, a `.dmg` for macOS, and an `.AppImage`, `.deb` or `.rpm` for Linux.
+
+Culprit isn't code-signed yet, so your system might warn you the first time you open it:
+
+- **Windows:** if SmartScreen says it "protected your PC", click **More info**, then **Run anyway**.
+- **macOS:** if it says the app can't be opened, right-click it and choose **Open**.
+- **Linux:** an `.AppImage` may need making executable first (`chmod +x`).
+
+The macOS and Linux versions haven't been tested yet. If something doesn't work, please open an issue.
+
+Every release is built by GitHub Actions from the code in this repo. To check your download is the same file, compare its SHA-256 with the one listed on the release page (also in `SHA256SUMS.txt`):
+
+```powershell
+Get-FileHash .\Culprit_0.1.0_x64-setup.exe -Algorithm SHA256
+```
+
+On macOS or Linux, use `shasum -a 256 <file>`. Each release also links a VirusTotal scan of every file.
+
 ## How it decides who's to blame
 
 Every 5 seconds (you can set 2–30), Culprit checks each link in the chain separately:
@@ -32,7 +52,7 @@ A layer is **down** after 3 checks in a row get no reply, and **slow** at more t
 | Everything answers but name lookups fail | DNS |
 | Internet slow | Slow, blamed on the first slow layer |
 
-Drops of the same kind less than 30 s apart count as one. Sleep is recorded as "not monitoring", never as a drop. The rules live in [`verdict.rs`](crates/culprit-core/src/verdict.rs) and are tested exhaustively in [`verdict_tests.rs`](crates/culprit-core/src/verdict_tests.rs).
+Drops of the same kind less than 30 s apart count as one. Sleep is recorded as "not monitoring", never as a drop. The rules live in [`verdict.rs`](crates/culprit-core/src/verdict.rs) and are tested in [`verdict_tests.rs`](crates/culprit-core/src/verdict_tests.rs).
 
 ## Will it eat my data?
 
