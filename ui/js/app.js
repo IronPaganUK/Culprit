@@ -37,6 +37,7 @@ async function boot() {
   listen('settings', (s) => { state.settings = s; applyAppearance(s.appearance); refresh(); });
   listen('open-export', openExport);
   listen('event-closed', () => refresh());
+  listen('update-available', showUpdate);
   // Charts are drawn at a fixed pixel width, so redraw whenever the window changes
   // size. Both hooks are used because a ResizeObserver alone was sometimes missed.
   let lastW = 0;
@@ -50,6 +51,8 @@ async function boot() {
   await refresh();
   setInterval(refresh, 30_000);
   if (!state.settings.onboarded && !state.info.demo) openOnboarding();
+  const u = await invoke('get_update');
+  if (u) showUpdate(u);
 }
 
 async function refresh() {
@@ -385,6 +388,8 @@ function openSheet(html, { wide = false, dismissable = true } = {}) {
 function closeSheet() {
   if (!sheetEl || sheetEl.dataset.dismissable === 'false') return;
   sheetEl.remove(); sheetEl = null; lastFocus?.focus?.();
+  // An update found while another sheet was open waits until it closes.
+  if (waitingUpdate) { const u = waitingUpdate; waitingUpdate = null; showUpdate(u); }
 }
 function forceCloseSheet() { if (sheetEl) { sheetEl.dataset.dismissable = 'true'; closeSheet(); } }
 function trapFocus(e) {
@@ -432,7 +437,7 @@ function openOnboarding() {
         <label class="check"><input type="checkbox" id="ob-login" ${s.launch_at_login ? 'checked' : ''}> Start Culprit when I log in, so it can catch drops at any time</label>
         <label class="check"><input type="checkbox" id="ob-notify" ${s.notifications ? 'checked' : ''}> Tell me when my connection drops</label>
       </div>
-      <div class="note">Speed tests use Cloudflare’s public speed test service (speed.cloudflare.com), which sees your IP address like any website. Everything Culprit records stays on this computer. Closing the window keeps it watching from the ${isMac ? 'menu bar' : 'system tray'}.${isMac ? ' On the next screen macOS may ask for Location Services: Culprit only uses it to read your Wi-Fi network name, and works without it.' : ''}</div>`,
+      <div class="note">Speed tests use Cloudflare’s public speed test service (speed.cloudflare.com), which sees your IP address like any website. Once a day Culprit also checks GitHub for a newer version, and asks before installing it. Everything Culprit records stays on this computer. Closing the window keeps it watching from the ${isMac ? 'menu bar' : 'system tray'}.${isMac ? ' On the next screen macOS may ask for Location Services: Culprit only uses it to read your Wi-Fi network name, and works without it.' : ''}</div>`,
   ];
   const read = () => {
     if (step === 0) { s.provider_name = $('#ob-prov').value.trim(); s.plan_name = $('#ob-plan').value.trim(); }
@@ -479,7 +484,9 @@ async function openSettings() {
         <label class="check"><input type="checkbox" id="st-login" ${s.launch_at_login ? 'checked' : ''}> Start when I log in</label>
         <label class="check"><input type="checkbox" id="st-awake" ${s.keep_awake ? 'checked' : ''}> Keep this computer awake so Culprit can keep watching</label>
         <div class="help" style="margin:-2px 0 0 22px">A sleeping computer switches its network off, so nothing can be checked. This stops it sleeping on its own. Closing a laptop lid or choosing Sleep still sleeps it, and it uses more power.</div>
-        <label class="check"><input type="checkbox" id="st-notify" ${s.notifications ? 'checked' : ''}> Notify me when the connection drops</label></div>
+        <label class="check"><input type="checkbox" id="st-notify" ${s.notifications ? 'checked' : ''}> Notify me when the connection drops</label>
+        <label class="check"><input type="checkbox" id="st-upd" ${s.check_updates ? 'checked' : ''}> Check for updates</label>
+        <div class="help" style="margin:-2px 0 0 22px">Once a day, from GitHub. Culprit always asks before installing anything. <a id="st-check">Check now</a> <span id="st-check-out"></span></div></div>
 
       <h3>For the complaint pack (optional)</h3>
       <div class="full cap" style="margin:-4px 0 2px">Stored only on this computer and only written into exports.</div>
@@ -496,17 +503,73 @@ async function openSettings() {
   wireLinks(el);
   $('#st-int', el).addEventListener('input', (e) => ($('#st-int-v', el).textContent = `${e.target.value} seconds`));
   $('#st-app', el).addEventListener('change', (e) => applyAppearance(e.target.value));
+  $('#st-check', el).addEventListener('click', async () => {
+    const out = $('#st-check-out', el);
+    out.textContent = 'Checking…';
+    try {
+      const u = await invoke('check_for_updates');
+      if (!u) { out.textContent = `You have the latest version (${state.info.version}).`; return; }
+      out.innerHTML = `Culprit ${esc(u.version)} is available. <a id="st-see">Update…</a>`;
+      $('#st-see', el).addEventListener('click', () => showUpdate(u, true));
+    } catch (e) { out.textContent = `Couldn’t check: ${e}`; }
+  });
   $('#st-cancel', el).addEventListener('click', () => { applyAppearance(state.settings.appearance); closeSheet(); });
   $('#st-save', el).addEventListener('click', async () => {
     Object.assign(s, {
       provider_name: $('#st-prov', el).value.trim(), plan_name: $('#st-plan', el).value.trim(),
       guaranteed_mbps: Number($('#st-g', el).value) || 0, interval_secs: Number($('#st-int', el).value),
       data_mode: el.querySelector('input[name=st-dm]:checked').value, appearance: $('#st-app', el).value,
-      launch_at_login: $('#st-login', el).checked, notifications: $('#st-notify', el).checked, keep_awake: $('#st-awake', el).checked,
+      launch_at_login: $('#st-login', el).checked, check_updates: $('#st-upd', el).checked, notifications: $('#st-notify', el).checked, keep_awake: $('#st-awake', el).checked,
       your_name: $('#st-name', el).value.trim(), account_ref: $('#st-acc', el).value.trim(), address: $('#st-addr', el).value.trim(),
     });
     state.settings = await invoke('save_settings', { settings: s });
     closeSheet(); statusBar(); refresh();
+  });
+}
+
+// ----- Updates -----
+let waitingUpdate = null;
+function showUpdate(u, asked = false) {
+  if (!u) return;
+  if (sheetEl && !asked) {
+    if (!sheetEl.querySelector('#up-go')) waitingUpdate = u;
+    return;
+  }
+  const el = openSheet(`<div class="body"><h1>Culprit ${esc(u.version)} is available</h1>
+    <p class="sub">You have version ${esc(u.current)}. <a data-url="${esc(u.url)}">See what’s new</a></p>
+    ${u.can_install ? '' : '<div class="note">This copy was installed from a .deb or .rpm package, so it can’t update itself. Download the new package from the release page.</div>'}
+    <div class="files" id="up-out" aria-live="polite"></div></div>
+    <div class="foot"><label class="check left"><input type="checkbox" id="up-off"> Don’t check for updates</label>
+      <button class="btn" id="up-skip">Skip this version</button><button class="btn" id="up-later">Not now</button>
+      <button class="btn primary" id="up-go">${u.can_install ? 'Update now' : 'Download'}</button></div>`);
+  wireLinks(el);
+  const save = async (extra) => {
+    const s = { ...state.settings, ...extra };
+    if ($('#up-off', el).checked) s.check_updates = false;
+    state.settings = await invoke('save_settings', { settings: s });
+  };
+  $('#up-later', el).addEventListener('click', async () => { await save({}); closeSheet(); });
+  $('#up-skip', el).addEventListener('click', async () => { await save({ skipped_version: u.version }); closeSheet(); });
+  $('#up-go', el).addEventListener('click', async () => {
+    if (!u.can_install) { openUrl(u.url); await save({}); closeSheet(); return; }
+    const out = $('#up-out', el);
+    el.querySelectorAll('button, input').forEach((b) => (b.disabled = true));
+    sheetEl.dataset.dismissable = 'false';
+    out.textContent = 'Downloading…';
+    const stop = listen('update-progress', (p) => {
+      out.textContent = p.total && p.done < p.total
+        ? `Downloading… ${Math.round((p.done / p.total) * 100)}%`
+        : 'Installing. Culprit will close and open again by itself.';
+    });
+    try {
+      await invoke('install_update');
+    } catch (e) {
+      stop();
+      out.innerHTML = `<span style="color:var(--bad)">Couldn’t update: ${esc(e)}</span> <a data-url="${esc(u.url)}">Download it from GitHub instead</a>`;
+      wireLinks(out);
+      el.querySelectorAll('button, input').forEach((b) => (b.disabled = false));
+      sheetEl.dataset.dismissable = 'true';
+    }
   });
 }
 

@@ -15,6 +15,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": ["nsis", "app", "dmg", "deb", "rpm", "appimage"],
     "category": "Utility",
     "shortDescription": "Is it my Wi-Fi, my router, or my provider?",
@@ -38,6 +39,15 @@
         "installerIcon": "icons/icon.ico",
         "headerImage": "installer/header.bmp",
         "sidebarImage": "installer/sidebar.bmp"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEUxMDMyMkE4ODE5RTdBRDcKUldUWGVwNkJxQ0lENGVIQWFuZDRGV3RMYThJWVQvckgxMHB6T2JTQk9GZzNZSkV6QklWTzdlRW0K",
+      "endpoints": ["https://github.com/IronPaganUK/Culprit/releases/latest/download/latest.json"],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

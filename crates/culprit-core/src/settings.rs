@@ -54,6 +54,10 @@ pub struct Settings {
     /// Stop the computer going to sleep on its own, so monitoring carries on.
     pub keep_awake: bool,
     pub appearance: Appearance,
+    /// Check GitHub for a newer version at start-up and once a day.
+    pub check_updates: bool,
+    /// A version the user chose to skip ("" = none).
+    pub skipped_version: String,
     pub anchors: Vec<String>,
     pub dns_hostname: String,
     // Optional complaint-pack details. Stored locally, only written into exports.
@@ -75,6 +79,8 @@ impl Default for Settings {
             launch_at_login: true,
             keep_awake: false,
             appearance: Appearance::System,
+            check_updates: true,
+            skipped_version: String::new(),
             anchors: vec!["1.1.1.1".into(), "8.8.8.8".into(), "9.9.9.9".into()],
             dns_hostname: "www.wikipedia.org".into(),
             your_name: String::new(),

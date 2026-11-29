@@ -15,7 +15,10 @@ function shiftTimes(o) {
 const FIRST_RUN = new URLSearchParams(location.search).has('onboarding');
 // ?shots hides the demo note, for README screenshots.
 const SHOTS = new URLSearchParams(location.search).has('shots');
-const settings = { onboarded: !FIRST_RUN, provider_name: 'BT', plan_name: 'BT Full Fibre 500', guaranteed_mbps: 300, data_mode: 'standard', interval_secs: 5, notifications: true, launch_at_login: true, appearance: 'system', anchors: ['1.1.1.1', '8.8.8.8', '9.9.9.9'], dns_hostname: 'www.wikipedia.org', your_name: '', account_ref: '', address: '' };
+// ?update shows the update prompt as if a new version had been found.
+const UPDATE = new URLSearchParams(location.search).has('update');
+const NEW = { version: '0.1.2', current: '0.1.1', url: 'https://github.com/IronPaganUK/Culprit/releases', can_install: true };
+const settings = { onboarded: !FIRST_RUN, provider_name: 'BT', plan_name: 'BT Full Fibre 500', guaranteed_mbps: 300, data_mode: 'standard', interval_secs: 5, notifications: true, launch_at_login: true, appearance: 'system', check_updates: true, skipped_version: '', anchors: ['1.1.1.1', '8.8.8.8', '9.9.9.9'], dns_hostname: 'www.wikipedia.org', your_name: '', account_ref: '', address: '' };
 const status = { ts: Date.now(), monitoring: true, level: 'ok', sentence: 'Your connection is working.', open_event: null, profile_id: 1, profile_label: 'Home', ssid: 'Home Wi-Fi', wireless: true, iface: 'Wi-Fi', gateway: '192.168.1.254', provider_hop: '172.16.13.1', provider_method: 'ping', rssi_dbm: -52, rtt: { router: 2, provider: 9, internet: 14 }, metered: false, interval_secs: 5, next_speed_test: Date.now() + 5400e3, speed_test_running: false, speed_test_note: null, states: { wifi: 'up', router: 'up', provider: 'up', internet: 'up', dns: 'up', rssi_dbm: -52, router_loss: false, internet_rtt_ms: 14 } };
 export async function invoke(cmd, args) {
   switch (cmd) {
@@ -23,8 +26,15 @@ export async function invoke(cmd, args) {
     case 'get_settings': return settings;
     case 'save_settings': Object.assign(settings, args.settings); return settings;
     case 'get_status': return status;
-    case 'get_app_info': return { demo: !FIRST_RUN && !SHOTS, version: '0.1.0', db_path: '(browser mock)', os: 'windows' };
+    case 'get_app_info': return { demo: !FIRST_RUN && !SHOTS && !UPDATE, version: '0.1.1', db_path: '(browser mock)', os: 'windows' };
     case 'get_network_activity': return { items: [{ what: 'Router check (ping)', target: '192.168.1.254', how_often: 'every 5 s' }], today: '9.6 MB', week: '61 MB', today_bytes: 9.6e6 };
+    case 'get_update': return UPDATE && settings.skipped_version !== NEW.version ? NEW : null;
+    case 'check_for_updates': return NEW;
+    case 'install_update': {
+      const total = 6.2e6;
+      for (let done = 0; done <= total; done += 0.8e6) { emit('update-progress', { done, total }); await new Promise((r) => setTimeout(r, 300)); }
+      return new Promise(() => {}); // the real app restarts here
+    }
     default: return null;
   }
 }

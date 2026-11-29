@@ -55,6 +55,9 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Signs the update files so the app only installs genuine updates.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: src-tauri
           tagName: ${{ github.ref_name }}
@@ -77,7 +80,8 @@ jobs:
         run: |
           mkdir files && cd files
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY"
-          rm -f SHA256SUMS.txt
+          # Only the downloads: leave out the files the in-app updater uses.
+          rm -f SHA256SUMS.txt latest.json *.sig
           sha256sum -- * > ../SHA256SUMS.txt
           cd ..
           gh release upload "$TAG" SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
@@ -118,7 +122,8 @@ jobs:
           if [ -z "$VT_API_KEY" ]; then echo "No VIRUSTOTAL secret, skipping"; exit 0; fi
           mkdir files && cd files
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY"
-          rm -f SHA256SUMS.txt
+          # Only the downloads: leave out the files the in-app updater uses.
+          rm -f SHA256SUMS.txt latest.json *.sig
           api=https://www.virustotal.com/api/v3
           # The free API allows 4 requests a minute.
           vt() { sleep 16; curl -sS -H "x-apikey: $VT_API_KEY" "$@"; }

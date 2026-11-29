@@ -2,6 +2,7 @@
 //! and IPC. All monitoring happens in `culprit-core`; this only wires it up.
 
 mod awake;
+mod update;
 
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
@@ -151,6 +152,11 @@ fn get_network_activity(state: State<'_, AppState>) -> NetworkActivity {
             culprit_core::settings::DataMode::Off => "off".into(),
             m => format!("{} a day, up to {} MB each", m.tests_per_day(), m.byte_cap() / 1_000_000),
         },
+    });
+    items.push(Activity {
+        what: "Update check".into(),
+        target: "github.com".into(),
+        how_often: if s.check_updates { "at start-up and once a day".into() } else { "off".into() },
     });
     let now = now_ms();
     let day0 = now - now % 86_400_000;
@@ -315,6 +321,8 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(update::Pending::default())
         .invoke_handler(tauri::generate_handler![
             get_status,
             get_overview,
@@ -326,7 +334,10 @@ pub fn run() {
             get_network_activity,
             show_main,
             hide_popover,
-            quit
+            quit,
+            update::get_update,
+            update::check_for_updates,
+            update::install_update
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -403,6 +414,7 @@ pub fn run() {
             }
 
             let tray = build_tray(&handle)?;
+            update::start(handle.clone());
 
             // Push status to the UI and tray.
             let h2 = handle.clone();

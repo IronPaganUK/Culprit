@@ -85,6 +85,7 @@ Drops of the same kind less than 30 s apart count as one. Sleep is recorded as "
 |---|---|---|
 | Pings to router, provider hop and 3 internet anchors every 5 s | on | ~5–10 MB |
 | DNS check every 30 s | on | < 1 MB |
+| Update check, at start-up and once a day | on | < 1 MB |
 | Speed tests, **Standard**: 4 a day, capped at ~100 MB each | home broadband | ~400 MB |
 | Speed tests, **Light**: 2 a day, capped at ~25 MB each | your choice | ~50 MB |
 | Speed tests **Off** | your choice | 0 |
@@ -115,6 +116,10 @@ src-tauri               Tauri 2 shell: window, tray icon + popover, autostart, n
 ui                      The interface (no framework, no build step)
 docs                    Design mockup and README screenshots
 ```
+
+## Updates
+
+Culprit checks GitHub for a newer release when it starts and once a day after that. If there is one, it asks before doing anything: **Update now**, **Not now** or **Skip this version**, or turn the checks off altogether (also in Settings). Updates are signed, and Culprit won't install one that wasn't signed by this project. On Linux, only the AppImage can update itself; `.deb` and `.rpm` installs link to the release page instead.
 
 ## Privacy
 
