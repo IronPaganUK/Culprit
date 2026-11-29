@@ -76,7 +76,7 @@ fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings)
     s.guaranteed_mbps = s.guaranteed_mbps.max(0.0);
     state.store.save_settings(&s).map_err(|e| e.to_string())?;
     *state.settings.write().unwrap() = s.clone();
-    if !state.demo {
+    if !state.demo && !cfg!(debug_assertions) {
         let al = app.autolaunch();
         let _ = if s.launch_at_login { al.enable() } else { al.disable() };
     }
@@ -351,8 +351,10 @@ pub fn run() {
             };
 
             // Autostart is on by default; the onboarding asks before it is first enabled.
+            // Debug builds never touch it, so `cargo run` can't replace the
+            // installed app at login.
             let s = settings.read().unwrap().clone();
-            if !demo_mode && s.onboarded {
+            if !demo_mode && !cfg!(debug_assertions) && s.onboarded {
                 let al = handle.autolaunch();
                 let _ = if s.launch_at_login { al.enable() } else { al.disable() };
             }
