@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
-use chrono::{Local, TimeZone, Timelike};
+use chrono::{Local, TimeZone};
 use futures_util::StreamExt;
 use rand::Rng;
 
@@ -189,6 +189,12 @@ impl Scheduler {
         self.manual.notify_one();
     }
 
+    /// When the last test on this network ran, so a window isn't tested twice
+    /// (including across restarts).
+    fn last_test_ts(&self) -> Option<Ts> {
+        self.store.last_speed_test(self.status.borrow().profile_id).map(|t| t.ts)
+    }
+
     fn set_status(&self, next: Option<Ts>, running: bool, note: Option<String>, metered: bool) {
         self.status.send_modify(|s| {
             s.next_speed_test = next;
@@ -208,7 +214,7 @@ impl Scheduler {
             if settings.data_mode == DataMode::Off || !settings.onboarded {
                 next = None;
             } else if next.is_none_or(|n| n < now - 3_600_000) {
-                next = Some(next_slot(now, settings.data_mode, &mut rand::rng()));
+                next = Some(next_slot(now, self.last_test_ts(), settings.data_mode, &mut rand::rng()));
             }
             let note = if settings.data_mode == DataMode::Off {
                 Some("Speed tests are off".to_string())
@@ -233,7 +239,7 @@ impl Scheduler {
             }
             if !manual {
                 if metered {
-                    next = Some(next_slot(now + 60_000, settings.data_mode, &mut rand::rng()));
+                    next = Some(next_slot(now + 60_000, self.last_test_ts(), settings.data_mode, &mut rand::rng()));
                     continue;
                 }
                 // Defer while the user is busy (> 30% of the last measured speed).
@@ -271,9 +277,9 @@ impl Scheduler {
                 }
                 Err(e) => Some(e),
             };
-            if due {
-                next = Some(next_slot(now_ms() + 60_000, settings.data_mode, &mut rand::rng()));
-            }
+            // Any test (scheduled or manual) counts for its window, so the next
+            // one waits for a later window.
+            next = Some(next_slot(now_ms() + 60_000, self.last_test_ts(), settings.data_mode, &mut rand::rng()));
             self.set_status(next, false, note, metered);
         }
     }
@@ -288,8 +294,9 @@ fn windows_for(mode: DataMode) -> &'static [(u32, u32)] {
     }
 }
 
-/// The next randomised test time after `after`.
-pub fn next_slot(after: Ts, mode: DataMode, rng: &mut impl Rng) -> Ts {
+/// The next randomised test time after `after`, skipping the window that
+/// `last_test` already ran in. Each window gets at most one test.
+pub fn next_slot(after: Ts, last_test: Option<Ts>, mode: DataMode, rng: &mut impl Rng) -> Ts {
     let wins = windows_for(mode);
     if wins.is_empty() {
         return i64::MAX;
@@ -302,12 +309,11 @@ pub fn next_slot(after: Ts, mode: DataMode, rng: &mut impl Rng) -> Ts {
             let end = day0 + chrono::Duration::days(day) + chrono::Duration::hours(*b as i64);
             let (Some(start), Some(end)) = (Local.from_local_datetime(&start).earliest(), Local.from_local_datetime(&end).earliest()) else { continue };
             let (s, e) = (start.timestamp_millis(), end.timestamp_millis());
-            if e <= after {
+            if e <= after || last_test.is_some_and(|l| l >= s && l < e) {
                 continue;
             }
             let lo = s.max(after);
             let t = rng.random_range(lo..e.max(lo + 1));
-            let _ = base.hour();
             return t;
         }
     }
@@ -317,17 +323,41 @@ pub fn next_slot(after: Ts, mode: DataMode, rng: &mut impl Rng) -> Ts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Timelike;
 
     #[test]
     fn slots_fall_in_windows() {
         let mut rng = rand::rng();
         let now = now_ms();
         for _ in 0..200 {
-            let t = next_slot(now, DataMode::Standard, &mut rng);
+            let t = next_slot(now, None, DataMode::Standard, &mut rng);
             assert!(t >= now && t < now + 2 * 86_400_000);
             let h = Local.timestamp_millis_opt(t).unwrap().hour();
             assert!((8..24).contains(&h), "hour {h}");
         }
-        assert_eq!(next_slot(now, DataMode::Off, &mut rng), i64::MAX);
+        assert_eq!(next_slot(now, None, DataMode::Off, &mut rng), i64::MAX);
+    }
+
+    fn at(h: u32, m: u32) -> Ts {
+        let d = Local::now().date_naive().and_hms_opt(h, m, 0).unwrap();
+        Local.from_local_datetime(&d).earliest().unwrap().timestamp_millis()
+    }
+
+    #[test]
+    fn one_test_per_window() {
+        let mut rng = rand::rng();
+        // A test at 23:54 must not schedule another before midnight.
+        for _ in 0..200 {
+            let t = next_slot(at(23, 55), Some(at(23, 54)), DataMode::Standard, &mut rng);
+            assert!(t >= at(23, 59) + 60_000, "rescheduled in the same window");
+        }
+        // A test at 11:48 moves the next one into the 12–17 window.
+        for _ in 0..200 {
+            let t = next_slot(at(11, 49), Some(at(11, 48)), DataMode::Standard, &mut rng);
+            assert!(t >= at(12, 0) && t < at(16, 59) + 60_000);
+        }
+        // A test from yesterday doesn't block today's window.
+        let t = next_slot(at(9, 0), Some(at(9, 0) - 86_400_000), DataMode::Standard, &mut rng);
+        assert!(t >= at(9, 0) && t < at(12, 0));
     }
 }
