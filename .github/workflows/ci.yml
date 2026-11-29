@@ -4,9 +4,16 @@ on:
     branches: [master]
     tags: ["v*"]
   pull_request:
+  # Re-scan an existing release on VirusTotal without rebuilding it.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to scan (for example v0.1.0)
+        required: true
 
 jobs:
   test:
+    if: github.event_name != 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -91,4 +98,61 @@ jobs:
             echo
             echo "To check a download on Windows: \`Get-FileHash .\<file> -Algorithm SHA256\`. On macOS or Linux: \`shasum -a 256 <file>\`."
           } > notes.md
+          gh release edit "$TAG" --notes-file notes.md --repo "$GITHUB_REPOSITORY"
+
+  # Upload every file to VirusTotal and link each scan in the release notes.
+  # Runs after the checksums on a tagged release, or by hand for an old tag.
+  virustotal:
+    needs: checksums
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.checksums.result == 'success') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      VT_API_KEY: ${{ secrets.VIRUSTOTAL }}
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Scan the release files
+        run: |
+          if [ -z "$VT_API_KEY" ]; then echo "No VIRUSTOTAL secret, skipping"; exit 0; fi
+          mkdir files && cd files
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY"
+          rm -f SHA256SUMS.txt
+          api=https://www.virustotal.com/api/v3
+          # The free API allows 4 requests a minute.
+          vt() { sleep 16; curl -sS -H "x-apikey: $VT_API_KEY" "$@"; }
+          : > ../links.md
+          for f in *; do
+            sha=$(sha256sum -- "$f" | cut -d' ' -f1)
+            # Skip the upload if VirusTotal already has this exact file.
+            code=$(vt -o /dev/null -w '%{http_code}' "$api/files/$sha" || true)
+            if [ "$code" != 200 ]; then
+              url="$api/files"
+              # Files over 32 MB need a one-off upload address.
+              if [ "$(stat -c %s -- "$f")" -gt 32000000 ]; then
+                url=$(vt "$api/files/upload_url" | jq -r '.data // empty' || true)
+              fi
+              code=$( [ -n "$url" ] && vt -o ../resp.json -w '%{http_code}' -F "file=@$f" "$url" || true)
+              if [ "$code" != 200 ]; then
+                echo "::warning::VirusTotal upload of $f failed (HTTP $code)"
+                cat ../resp.json 2>/dev/null || true
+                continue
+              fi
+            fi
+            echo "- [\`$f\`](https://www.virustotal.com/gui/file/$sha)" >> ../links.md
+          done
+          cd ..
+          if [ ! -s links.md ]; then echo "::warning::No files were scanned"; exit 0; fi
+          # Replace any earlier scan list, keep the rest of the notes.
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body -q .body \
+            | awk '/^### VirusTotal scans/ { exit } { print }' > notes.md
+          {
+            echo
+            echo "### VirusTotal scans"
+            echo
+            echo "Each file has been uploaded to VirusTotal. A new scan can take a few minutes to finish."
+            echo
+            cat links.md
+          } >> notes.md
           gh release edit "$TAG" --notes-file notes.md --repo "$GITHUB_REPOSITORY"
