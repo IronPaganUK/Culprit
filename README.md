@@ -48,7 +48,7 @@ The macOS and Linux versions haven't been tested yet. If something doesn't work,
 Every release is built by GitHub Actions from the code in this repo. To check your download is the same file, compare its SHA-256 with the one listed on the release page (also in `SHA256SUMS.txt`):
 
 ```powershell
-Get-FileHash .\Culprit_0.1.0_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Culprit_0.1.1_x64-setup.exe -Algorithm SHA256
 ```
 
 On macOS or Linux, use `shasum -a 256 <file>`. Each release also links a VirusTotal scan of every file.

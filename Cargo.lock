@@ -718,7 +718,7 @@ dependencies = [
 
 [[package]]
 name = "culprit"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "culprit-core",
  "log",
@@ -737,7 +737,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytes",
  "chrono",
